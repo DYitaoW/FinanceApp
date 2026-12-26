@@ -1,0 +1,124 @@
+import Foundation
+
+/// Sendable input payload passed from App Intents (or test harnesses) into the capture engine.
+nonisolated struct CapturePayload: Sendable {
+    let sourceType: CaptureSourceType
+    let sourceAppOrSender: String
+    let title: String?
+    let rawBody: String
+    let structuredAmount: Decimal?
+    let structuredCurrency: String?
+    let structuredMerchant: String?
+    let structuredCardName: String?
+    let receivedAt: Date
+    let hasVerifiedDate: Bool
+
+    init(
+        sourceType: CaptureSourceType,
+        sourceAppOrSender: String,
+        title: String? = nil,
+        rawBody: String,
+        structuredAmount: Decimal? = nil,
+        structuredCurrency: String? = nil,
+        structuredMerchant: String? = nil,
+        structuredCardName: String? = nil,
+        receivedAt: Date = Date(),
+        hasVerifiedDate: Bool = true
+    ) {
+        self.sourceType = sourceType
+        self.sourceAppOrSender = sourceAppOrSender
+        self.title = title
+        self.rawBody = rawBody
+        self.structuredAmount = structuredAmount
+        self.structuredCurrency = structuredCurrency
+        self.structuredMerchant = structuredMerchant
+        self.structuredCardName = structuredCardName
+        self.receivedAt = receivedAt
+        self.hasVerifiedDate = hasVerifiedDate
+    }
+
+    var combinedText: String {
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedBody = rawBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty && !trimmedBody.isEmpty {
+            return "\(trimmedTitle)\n\(trimmedBody)"
+        }
+        return trimmedTitle.isEmpty ? trimmedBody : trimmedTitle
+    }
+}
+
+/// Output of any TransactionExtracting implementation (Regex today, FoundationModels later).
+nonisolated struct ParsedCandidate: Sendable {
+    let direction: TransactionDirection
+    let isPending: Bool
+    let amount: Decimal?
+    let currencyCode: String?
+    let rawMerchant: String?
+    let cardHint: String?
+    let last4: String?
+    let suggestedCategoryName: String?
+    let confidenceScore: Double
+    let reviewReason: ReviewReason?
+    let reasoning: String
+    let parserVersion: String
+}
+
+/// Clean seam allowing us to swap or layer Apple Intelligence (`FoundationModels`)
+/// on top of the deterministic regex parser later without touching storage or dedup.
+nonisolated protocol TransactionExtracting: Sendable {
+    var parserVersion: String { get }
+    func extract(from cleanedText: String, payload: CapturePayload, defaultCurrency: String) async -> ParsedCandidate
+}
+
+/// Result returned across the actor boundary after ingesting a CapturePayload.
+nonisolated struct IngestionResult: Sendable {
+    enum Outcome: String, Sendable {
+        case duplicateRawIgnored
+        case filteredOut
+        case redactedPreviewFlagged
+        case autoVerified
+        case autoMerged
+        case needsReview
+        case failed
+    }
+
+    let rawEventID: UUID?
+    let transactionID: UUID?
+    let outcome: Outcome
+    let message: String
+}
+
+/// Shared non-sensitive runtime preferences (stored in UserDefaults / App Group later).
+nonisolated enum AppPreferences {
+    static let defaultCurrencyKey = "app.preferences.defaultCurrencyCode"
+    static let autoConvertFXKey = "app.preferences.autoConvertFX"
+
+    static let supportedHomeCurrencies: [String] = [
+        "USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF", "MXN"
+    ]
+
+    static var defaultCurrencyCode: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: defaultCurrencyKey)
+            if let stored, !stored.isEmpty {
+                return stored.uppercased()
+            }
+            return Locale.current.currency?.identifier ?? "USD"
+        }
+        set {
+            UserDefaults.standard.set(newValue.uppercased(), forKey: defaultCurrencyKey)
+        }
+    }
+
+    static var autoConvertCurrencies: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: autoConvertFXKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: autoConvertFXKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: autoConvertFXKey)
+        }
+    }
+}

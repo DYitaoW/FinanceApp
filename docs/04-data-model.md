@@ -30,6 +30,12 @@ erDiagram
         Double confidenceScore
         String note
         Bool isExcludedFromTotals
+        Bool hasVerifiedDate
+        Decimal convertedAmount
+        String convertedCurrencyCode
+        Decimal exchangeRateUsed
+        String exchangeRateDate
+        Bool usedCurrentDayRateFallback
         Date createdAt
         Date updatedAt
     }

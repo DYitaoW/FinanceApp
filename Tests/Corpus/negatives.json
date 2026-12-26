@@ -1,0 +1,37 @@
+[
+  {
+    "id": "neg_otp_001",
+    "sourceType": "sms",
+    "sourceAppOrSender": "Chase",
+    "body": "CHASE: Your verification code is 492811. Do not share this code.",
+    "expectedPreFilter": "reject"
+  },
+  {
+    "id": "neg_promo_001",
+    "sourceType": "notification",
+    "sourceAppOrSender": "Amex",
+    "body": "Earn 5x points on dining this month! Activate your bonus in the app.",
+    "expectedPreFilter": "reject"
+  },
+  {
+    "id": "neg_statement_001",
+    "sourceType": "email",
+    "sourceAppOrSender": "Citi",
+    "body": "Your monthly statement is ready to view online.",
+    "expectedPreFilter": "reject"
+  },
+  {
+    "id": "neg_login_001",
+    "sourceType": "notification",
+    "sourceAppOrSender": "Capital One",
+    "body": "A new device signed in to your account.",
+    "expectedPreFilter": "reject"
+  },
+  {
+    "id": "neg_redacted_001",
+    "sourceType": "notification",
+    "sourceAppOrSender": "Chase",
+    "body": "You have a new notification",
+    "expectedPreFilter": "redactedPreview"
+  }
+]

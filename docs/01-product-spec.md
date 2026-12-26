@@ -22,10 +22,9 @@ Budgets, charts, and recurring detection are only useful if the underlying ledge
 
 | Capability | iOS 27+ |
 | :--- | :--- |
-| **Apple Pay tap-to-pay (`Transaction` trigger)** | Supported |
-| **Bank & Wallet Push Alerts (`Notification` trigger)** | **Supported (Recommended)** |
-| **Bank SMS Alerts (`Message` trigger)** | Supported |
-| **Bank Email Alerts (`Email` trigger)** | Supported |
+| **Bank & Wallet Push Alerts (`Notification` trigger)** | **Supported (Primary — also covers Mail/Messages/Gmail/Outlook)** |
+| **Apple Pay tap-to-pay (`Transaction` / `Wallet` trigger)** | Supported |
+| **Standalone SMS / Email Triggers** | Dropped (iOS requires fixed sender filters) |
 | **On-Device AI Parsing (`FoundationModels`)** | Supported on eligible devices |
 | **FinanceKit (Apple Card / Cash / Savings)** | Not included (use Wallet + alerts) |
 
@@ -92,7 +91,7 @@ Budgets, charts, and recurring detection are only useful if the underlying ledge
 - **No App Account:** Opens straight into onboarding / ledger with no sign-up gate.
 - **Data Ownership & Privacy UX:** Include **CSV / JSON data export** in Phase 1/2, optional **Face ID app lock** (`LAContext`), and **app-switcher privacy blur** hiding totals.
 - **App Store Review Readiness:** Provide a `"Load Demo Data"` / `"Simulate Alert"` tool (scoped behind a settings/review flow) so reviewers without real bank alerts can test parsing, dedup, and review queues.
-- **Multi-Currency Handling:** Let users pick a **default currency** during setup (to resolve ambiguous `$`) and store each transaction in its original currency (`Decimal`) with locale-aware decimal parsing (`1.234,56 €` vs. `$1,234.56`). No offline FX conversion guesses in Phase 1.
+- **Single-Currency Conversion (Frankfurter):** Store each transaction in its original currency (`Decimal`) **and** permanently snapshot its converted value in the user's home currency using **Frankfurter** (`api.frankfurter.dev`) for the **transaction date** (falling back to today's `latest` rate only if the date is unverified or unavailable). Fetch only anonymous public `?from=<base>` rate tables cached locally; users can disable via the `Auto-convert` toggle.
 - **Auditability:** Never silently discard a potentially real financial event—uncertain captures go to **Needs Review** or an inspectable **Filtered Out** log (for 14–30 days) so users can catch false negatives.
 - **Latency & Battery:** Background App Intent execution must finish fast (<1–2s for pre-filtered rejects, lightweight LLM call only for likely financial alerts).
 - **Accessibility:** Dynamic Type, VoiceOver labels on badges/charts, high-contrast status indicators (never color alone).

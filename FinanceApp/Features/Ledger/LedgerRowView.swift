@@ -1,0 +1,148 @@
+import SwiftData
+import SwiftUI
+
+struct LedgerRowView: View {
+    @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
+    let transaction: Transaction
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(AppColor.inset)
+                    .frame(width: 36, height: 36)
+                Image(systemName: transaction.category?.symbolName ?? "tag")
+                    .font(.footnote)
+                    .foregroundStyle(AppColor.inkSecondary)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(transaction.cleanMerchant)
+                        .font(.appMerchant)
+                        .foregroundStyle(AppColor.inkPrimary)
+                        .lineLimit(1)
+
+                    if transaction.isCategoryAISuggested {
+                        Image(systemName: "sparkles")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppColor.terracotta)
+                            .accessibilityLabel("AI category, review")
+                    } else {
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 6, height: 6)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Text(transaction.primarySourceBadge)
+                        .font(.appPill)
+                        .foregroundStyle(transaction.isMerged ? AppColor.sage : AppColor.inkSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(transaction.isMerged ? AppColor.sageTint : AppColor.inset, in: Capsule())
+
+                    if let cardLabel = transaction.cardAccount?.shortLabel {
+                        Text(cardLabel)
+                            .font(.appPill)
+                            .foregroundStyle(AppColor.inkTertiary)
+                    }
+
+                    if transaction.isPending {
+                        Text("Pending")
+                            .font(.appPill)
+                            .foregroundStyle(AppColor.terracotta)
+                    }
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(signedDisplayAmount)
+                    .font(.appMerchant)
+                    .monospacedDigit()
+                    .foregroundStyle(amountColor)
+
+                if let originalSubtitle {
+                    Text(originalSubtitle)
+                        .font(.appPill)
+                        .monospacedDigit()
+                        .foregroundStyle(AppColor.inkTertiary)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .opacity(transaction.isPending ? 0.72 : 1.0)
+    }
+
+    private var statusDotColor: Color {
+        transaction.verificationState == .needsReview ? AppColor.terracotta : AppColor.sage
+    }
+
+    private var signedDisplayAmount: String {
+        let target = homeCurrency.uppercased()
+        let displayAmount = transaction.amountInCurrency(target) ?? transaction.amount
+        let displayCode = transaction.amountInCurrency(target) != nil ? target : transaction.currencyCode
+        let formatted = formatCurrency(displayAmount, code: displayCode)
+        switch transaction.direction {
+        case .refund, .income: return "+\(formatted)"
+        case .purchase: return "-\(formatted)"
+        default: return formatted
+        }
+    }
+
+    private var originalSubtitle: String? {
+        let target = homeCurrency.uppercased()
+        guard transaction.currencyCode.uppercased() != target else { return nil }
+        let original = formatCurrency(transaction.amount, code: transaction.currencyCode)
+        if transaction.amountInCurrency(target) != nil {
+            return original
+        }
+        return "\(original) · Pending FX"
+    }
+
+    private var amountColor: Color {
+        if transaction.direction == .refund || transaction.direction == .income {
+            return AppColor.refund
+        }
+        if transaction.isExcludedFromTotals {
+            return AppColor.inkTertiary
+        }
+        return AppColor.inkPrimary
+    }
+}
+
+#Preview("Light") {
+    let container = PreviewFixtures.populatedContainer()
+    let tx = (try? container.mainContext.fetch(FetchDescriptor<Transaction>()).first)
+    return Group {
+        if let tx {
+            LedgerRowView(transaction: tx)
+                .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius))
+                .padding()
+        }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(AppColor.canvas)
+    .modelContainer(container)
+    .preferredColorScheme(.light)
+}
+
+#Preview("Warm Dark") {
+    let container = PreviewFixtures.populatedContainer()
+    let tx = (try? container.mainContext.fetch(FetchDescriptor<Transaction>()).first)
+    return Group {
+        if let tx {
+            LedgerRowView(transaction: tx)
+                .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius))
+                .padding()
+        }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(AppColor.canvas)
+    .modelContainer(container)
+    .preferredColorScheme(.dark)
+}

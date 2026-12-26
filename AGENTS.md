@@ -13,7 +13,7 @@ Instructions for coding agents working in this repository. Keep this file concis
 - **Visual Direction (Locked):** **Warm Editorial Finance (Direction B)** — Alabaster Light (`#F7F4EE`) & Espresso Warm Dark (`#161715`), Sage (`#4F6F5E` / `#84AA93`), Terracotta (`#C06C52` / `#D9886C`), New York Serif totals + SF Pro tabular rows + SF Mono raw alert insets. Use tokens in `FinanceApp/DesignSystem/Theme/AppTheme.swift`.
 
 ### Locked Architecture Decisions
-- **Capture channels:** Shortcuts Wallet `Transaction` trigger + `Notification` trigger (primary) + `Email` / `Message` triggers (optional fallbacks).
+- **Capture channels:** Shortcuts **`Notification`** trigger (primary — covers bank apps, Wallet, and optionally Mail/Messages/Gmail/Outlook) + Wallet `Transaction` trigger. Standalone `Email` / `Message` triggers dropped after device testing confirmed iOS requires a sender filter.
 - **Fallback parser:** **Local regex fallback** when Apple Intelligence is off or unsupported (never call cloud LLMs).
 - **Sync:** Local-first SwiftData store with **optional private iCloud (CloudKit) sync**.
 - **FinanceKit:** **Explicitly excluded** — do not add FinanceKit.
@@ -30,9 +30,9 @@ The Xcode project uses `PBXFileSystemSynchronizedRootGroup`, so files added unde
 - `FinanceApp/Models/` — SwiftData `@Model` entities.
 - `FinanceApp/CaptureEngine/` — `PreFilter`, `ExtractionService`, `MerchantNormalizer`, `DeduplicationEngine`, `ConfidenceRouter`, `IngestionCoordinator`, `PendingQueueProcessor`.
 - `FinanceApp/Intents/` — `LogWalletTransactionIntent`, `LogAlertTextIntent`, `TestCaptureIntent`.
-- `FinanceApp/Features/` — `Ledger/`, `Review/`, `TransactionDetail/`, `SetupAndHealth/`, `Insights/`.
+- `FinanceApp/Features/` — `Ledger/`, `Review/`, `Budget/`, `Insights/`, `Settings/`, `TransactionDetail/`, `SetupAndHealth/` (reusable capture source/setup components).
 - `Tests/Corpus/` — anonymized JSON benchmark fixtures for accuracy testing.
-- `docs/` — **source of truth** specs & visual references:
+- `docs/` — **source of truth** specs, page guides (`docs/pages/`), & visual references:
   - `01-product-spec.md` — product scope, roadmap, accuracy targets
   - `02-architecture-and-capture.md` — architecture diagram, capture channels, App Intents
   - `03-ai-pipeline-and-dedup.md` — pre-filter, `@Generable` schema, regex fallback, merchant cleanup, dedup scoring
@@ -44,14 +44,18 @@ The Xcode project uses `PBXFileSystemSynchronizedRootGroup`, so files added unde
 
 ---
 
-## 3. Coding Guardrails
+## 3. Coding & UI Guardrails
 
+- **Simple, scalable, readable code:** Prefer small, straightforward types and plain Swift over clever abstractions. Optimize for clarity so any developer can jump in and understand a file in under a minute.
+- **One feature / page / tab / component per file:** Every new feature, screen/page, tab, or reusable card/row component belongs in its own focused file inside the appropriate folder (e.g., `Features/<Feature>/`, `DesignSystem/Components/`). Do not bundle multiple screens or large helper structs into one file.
+- **Minimal UI wording:** Keep interface copy short, direct, and scannable. Avoid extra sentences, paragraphs, or verbose helper descriptions when a clear label, badge, or button already communicates the meaning.
+- **Always include `#Preview`:** Every SwiftUI view/page/component file must include working `#Preview` blocks (Light and/or Warm Dark using `PreviewFixtures` in `#if DEBUG`) so any page can be inspected immediately in Xcode Canvas.
 - **Exact currency math:** Always store and calculate money with **`Decimal`**, never raw binary `Double`. Convert LLM `Double?` outputs against verbatim raw text tokens (supporting US `1,234.56` and EU `1.234,56` formats).
 - **CloudKit-safe SwiftData models:** Never use `@Attribute(.unique)`. Make properties optional or provide defaults, and declare explicit inverse relationships. Enforce `idempotencyKey` uniqueness in code.
 - **No silent data loss:** Persist `RawCaptureEvent` first (write-ahead) before LLM parsing. Never silently discard uncertain financial events — route them to **Needs Review** or the 30-day **Filtered Out** log.
 - **Concurrency:** Serialize ingestion & deduplication through the `IngestionCoordinator` Swift `actor` to prevent race conditions during rapid-fire alert bursts.
 - **Neutral naming:** Use `App*` / generic identifiers until a final app name is chosen.
-- **Privacy:** Zero external network calls, zero analytics SDKs, zero remote AI endpoints. Always use `SystemLanguageModel.default` on-device.
+- **Privacy:** Zero external financial/user data leaves the device, zero analytics SDKs, zero remote AI endpoints. The only optional outbound request is fetching anonymous public daily FX rate tables from **Frankfurter** (`api.frankfurter.dev/v1/{date}?from=<base>` with no transaction amounts or user IDs), gated by the `Auto-convert` toggle. Always use `SystemLanguageModel.default` on-device.
 
 ---
 
@@ -77,16 +81,30 @@ The Xcode project uses `PBXFileSystemSynchronizedRootGroup`, so files added unde
 - [x] Product spec, architecture, AI/dedup pipeline, SwiftData data model, implementation plan, design system, and testing plan (`docs/01`–`07`).
 - [x] Visual Direction B (Warm Editorial Finance) locked with Light & Warm Dark reference boards and `AppTheme.swift`.
 - [x] Xcode project configured for **iOS 27.0+**, **iPhone only**, **Portrait**, **Swift 6**, placeholder `CFBundleDisplayName = FinanceApp`, `ITSAppUsesNonExemptEncryption = NO`, and `NSFaceIDUsageDescription`.
-- [x] Clean placeholder `ContentView` styled with `AppTheme.swift`; `xcodebuild` Simulator build succeeded.
-- [x] Starter folder skeleton created (`App`, `Intents`, `CaptureEngine`, `Models`, `Features/*`, `DesignSystem/Theme`, `Tests/Corpus`).
+- [x] **Core SwiftData Models (`Models/`):** CloudKit-safe `Transaction`, `RawCaptureEvent`, `CardAccount`, `MerchantAlias`, `Category` (with default seeds), `ReviewItem`, and `DomainEnums`.
+- [x] **Deterministic Capture, Cleanup, Dedup & Storage Engine (`CaptureEngine/` + `App/PersistenceController.swift`):** `CaptureTypes` (`TransactionExtracting` protocol), `BoilerplateStripper`, `DecimalParser` (exact US/EU `Decimal`), `PreFilter` (OTP/promo/login/redacted previews), `RegexExtractor` (`regex-v1.0` + Wallet fast path), `MerchantNormalizer`, `DeduplicationEngine` (weighted scoring + tip/hold edge cases), and `IngestionCoordinator` (`@ModelActor` serial actor with idempotency, write-ahead save, review resolution, merge/undo, alias saving, rescue, and 30-day pruning).
+- [x] **App Intents (`Intents/`):** `LogWalletTransactionIntent` (`IntentCurrencyAmount`, 2 required fields: `Amount` & `Merchant`), `LogAlertTextIntent` (**1 required field:** `Body`; `Source`, `App`, `Title`, `Date` optional), `TestCaptureIntent`, and `SpendingAppShortcuts` (`AppShortcutsProvider`).
+- [x] **Real-Device Milestone:** Live **Wells Fargo push notification** captured, parsed, and logged end-to-end on iPhone via iOS 27 `Notification` Automation → `Log Spending Alert`!
+- [x] **Simplified Triggers & Guide (`ShortcutsSetupCard.swift`, `SettingsView.swift`, `LogWalletTransactionIntent.swift`):** Dropped standalone Email/SMS triggers (iOS requires sender filter); narrowed setup to **`Alerts`** + **`Apple Pay`** with verified iOS 27 steps, and made Wallet `merchant` optional (`Log \(amount)`).
+- [x] **Mock Notification Sender (`MockNotificationCard.swift` + `MockNotificationScheduler.swift`):** Schedules real local push notifications (3s delay, custom title/body + `Chase`/`Refund`/`EUR`/`OTP` presets, foreground banner delegate) in **Settings** to test iOS 27+ Shortcuts `Notification` automations end-to-end.
+- [x] **Ledger History, Swipe-Remove & Restore:** Replaced `ON-DEVICE` header pill on `LedgerView` with a **`History`** button, scoped `LedgerView` to the current month, enabled trailing swipe-left **`Remove`** (soft-delete via `IngestionCoordinator.softRemoveTransaction`), and added focused views with `#Preview`: `LedgerHistoryView` (previous months + count badge), `MonthLedgerView` (full past-month ledger + swipe-remove), and `RecentlyRemovedView` (**`Restore`** + swipe **`Delete`** forever).
+- [x] **Curated Merchant Catalog & Word-Boundary Categorizer (`MerchantCatalog.json` + `MerchantCategorizer.swift`):** Fixed false substring bug (`"tea"` matching `"Steam"` / `"Steakhouse"`) with diacritic-folded word-boundary matching, longest-pattern-first priority (`uber eats` > `uber`, `costco gas` > `costco`), and 294 major US & international merchant aliases mapping raw descriptors to canonical names + categories. User `MerchantAlias` rules still take highest priority.
+- [x] **Layer 4 On-Device AI Categorizer (`FoundationModelCategorizer.swift`):** Uses Apple Intelligence (`FoundationModels` + `@Generable`) **only** when user aliases, `MerchantCatalog`, and keyword rules all return `"Other"`. Caches result as a non-user `MerchantAlias(isAISuggested: true)`, sets `Transaction.isCategoryAISuggested = true`, routes to **Review** (`ReviewReason.aiCategoryCheck`), and displays a soft terracotta **`sparkles`** icon in `LedgerRowView`, **`AI · Review`** capsule in `TransactionDetailView`, and **`AI Category`** badge in `ReviewItemCard` until confirmed/edited.
+- [x] **Minimal Phase 1 Inspection UI (`Features/`):** Direction B 3-tab harness — `LedgerView` (exact monthly aggregation by currency + daily grouping), `TransactionDetailView` (merged audit trail, alias rule saving, Undo Merge), `ReviewInboxView` (Approve / Not a Purchase / Merge Into One / Keep Both), and `SourcesHealthView` (source status, Shortcuts deep link, local Test Capture Simulator, 30-day Filtered Out log with `Not spam?` rescue).
+- [x] **Starter Test Corpus (`Tests/Corpus/`):** `single_alerts.json`, `wallet_payloads.json`, `negatives.json`, `dedup_pairs.json`.
+- [x] **Modular UI & Preview Cleanup:** Split views into single-purpose files (`CurrencyFormatting`, `PreviewFixtures`, `LedgerRowView`, `ReviewItemCard`, `SourceStatusRow`, `TestCaptureSimulatorCard`, `FilteredOutLogView`), tightened UI copy across all screens, and added Light/Warm Dark `#Preview` blocks to every SwiftUI file.
+- [x] **5-Tab Shell & Page Guides:** Configured bottom bar in order **`Ledger` · `Review` · `Budget` · `Insights` · `Settings`**, renamed `SourcesHealthView` → `SettingsView`, added minimal placeholder views (`BudgetView`, `InsightsView`) with `#Preview`, and added page guide/idea docs in `docs/pages/` (`budget.md`, `insights.md`, `settings.md`).
+- [x] **Frankfurter Historical FX Conversion:** Added `ExchangeRateService` (daily/historical rate tables from `api.frankfurter.dev`, cached locally, zero transaction data sent), permanent snapshot fields on `Transaction` (`hasVerifiedDate`, `convertedAmount`, `convertedCurrencyCode`, `exchangeRateUsed`, `exchangeRateDate`, `usedCurrentDayRateFallback`), automatic fallback to `latest` when date is unverified/unavailable, `CurrencySettingsCard` (`Home currency` + `Auto-convert` toggle), single-currency totals in `LedgerView`, and original/rate display in `LedgerRowView` & `TransactionDetailView`.
+- [x] Verified clean `xcodebuild` Simulator build (**Swift 6 / iOS 27.0 / zero errors**).
 
 ### Pending Manual Setup (User in Xcode)
 - [ ] Replace placeholder Bundle ID in Signing & Capabilities (when ready).
 - [ ] Add **App Groups**, optional **iCloud → CloudKit**, and **Background Modes → Background processing** capabilities.
-- [ ] Add a `FinanceAppTests` Unit Testing Bundle target.
+- [ ] Add a `FinanceAppTests` Unit Testing Bundle target to run unit tests against `Tests/Corpus/`.
 
-### Next Up (Phase 1 — Accuracy Engine First)
-- [ ] Milestone 1.1: Build anonymized JSON benchmark corpus in `Tests/Corpus/` (`single_alerts`, `wallet_payloads`, `negatives`, `dedup_pairs`).
-- [ ] Milestone 1.2: Implement CloudKit-safe SwiftData models + seeded categories.
-- [ ] Milestone 1.3: Implement `PreFilter`, `BoilerplateStripper`, `DecimalParser`, `ExtractionService` (Foundation Models + regex fallback), `MerchantNormalizer`, `DeduplicationEngine`, `ConfidenceRouter`, `IngestionCoordinator`, and `PendingQueueProcessor`.
-- [ ] Milestone 1.4: Implement `LogWalletTransactionIntent`, `LogAlertTextIntent`, and `TestCaptureIntent`.
+### Next Up
+- [ ] User manual testing of capture simulator, dedup/merge, undo merge, alias rules, and live Shortcuts triggers on physical iPhone.
+- [ ] Expand `Tests/Corpus/` toward 120–150 real anonymized bank alerts & wire automated `FinanceAppTests` suite once target exists.
+- [ ] Register `BGProcessingTask` for background pending-queue retries & add CSV/JSON data export.
+- [ ] Layer Apple Intelligence `FoundationModels` extractor (`TransactionExtracting` conformance) once deterministic capture/aggregation is rock-solid.
+- [ ] Later phases: Charts/Trends, Budgets, Recurring Payments, Receipt/PDF Import.

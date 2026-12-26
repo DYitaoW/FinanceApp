@@ -1,0 +1,135 @@
+[
+  {
+    "id": "chase_push_001",
+    "sourceType": "notification",
+    "sourceAppOrSender": "Chase",
+    "title": "Transaction Alert",
+    "body": "You made a $42.18 transaction with SQ *RAMEN SHOP on card ending in 4821.",
+    "receivedAt": "2026-12-25T19:14:00Z",
+    "locale": "en_US",
+    "expected": {
+      "shouldPassPreFilter": true,
+      "direction": "purchase",
+      "isPending": false,
+      "amount": "42.18",
+      "currencyCode": "USD",
+      "cleanMerchantContains": "Ramen Shop",
+      "cardLast4": "4821",
+      "expectedRoute": "autoVerified"
+    }
+  },
+  {
+    "id": "amex_push_001",
+    "sourceType": "notification",
+    "sourceAppOrSender": "Amex",
+    "title": "Large Purchase Approved",
+    "body": "A charge of $128.90 was approved at TRADER JOE'S #1042 on card ending in 1102.",
+    "receivedAt": "2026-12-24T22:05:00Z",
+    "locale": "en_US",
+    "expected": {
+      "shouldPassPreFilter": true,
+      "direction": "purchase",
+      "isPending": false,
+      "amount": "128.90",
+      "currencyCode": "USD",
+      "cleanMerchantContains": "Trader Joe",
+      "cardLast4": "1102",
+      "expectedRoute": "autoVerified"
+    }
+  },
+  {
+    "id": "balance_trap_001",
+    "sourceType": "sms",
+    "sourceAppOrSender": "BofA",
+    "title": null,
+    "body": "Alert: You spent $18.40 at TARGET #2210 on card ending 9034. Remaining balance: $2,410.12.",
+    "receivedAt": "2026-12-23T15:30:00Z",
+    "locale": "en_US",
+    "expected": {
+      "shouldPassPreFilter": true,
+      "direction": "purchase",
+      "isPending": false,
+      "amount": "18.40",
+      "currencyCode": "USD",
+      "cleanMerchantContains": "Target",
+      "cardLast4": "9034",
+      "expectedRoute": "autoVerified"
+    }
+  },
+  {
+    "id": "eu_email_001",
+    "sourceType": "email",
+    "sourceAppOrSender": "N26",
+    "title": "Purchase confirmation",
+    "body": "<p>You paid 18,50 € at BISTRO LUMIERE PARIS.</p><p>Unsubscribe from these alerts.</p>",
+    "receivedAt": "2026-12-22T18:20:00Z",
+    "locale": "de_DE",
+    "expected": {
+      "shouldPassPreFilter": true,
+      "direction": "purchase",
+      "isPending": false,
+      "amount": "18.50",
+      "currencyCode": "EUR",
+      "cleanMerchantContains": "Bistro Lumiere",
+      "cardLast4": null,
+      "expectedRoute": "autoVerified"
+    }
+  },
+  {
+    "id": "refund_001",
+    "sourceType": "notification",
+    "sourceAppOrSender": "Amex",
+    "title": "Credit Posted",
+    "body": "Your refund of $14.99 from TARGET #1042 was credited back to card ending in 1102.",
+    "receivedAt": "2026-12-21T10:15:00Z",
+    "locale": "en_US",
+    "expected": {
+      "shouldPassPreFilter": true,
+      "direction": "refund",
+      "isPending": false,
+      "amount": "14.99",
+      "currencyCode": "USD",
+      "cleanMerchantContains": "Target",
+      "cardLast4": "1102",
+      "expectedRoute": "autoVerified"
+    }
+  },
+  {
+    "id": "card_payment_001",
+    "sourceType": "email",
+    "sourceAppOrSender": "Chase",
+    "title": "Payment received",
+    "body": "Thank you for your payment of $1,200.00 to your credit card ending in 4821.",
+    "receivedAt": "2026-12-20T12:00:00Z",
+    "locale": "en_US",
+    "expected": {
+      "shouldPassPreFilter": true,
+      "direction": "cardPayment",
+      "isPending": false,
+      "amount": "1200.00",
+      "currencyCode": "USD",
+      "cleanMerchantContains": null,
+      "cardLast4": "4821",
+      "expectedRoute": "excludedFromTotals"
+    }
+  },
+  {
+    "id": "declined_001",
+    "sourceType": "notification",
+    "sourceAppOrSender": "Capital One",
+    "title": "Transaction Declined",
+    "body": "Your purchase of $89.00 at BEST BUY was declined on card ending in 7721.",
+    "receivedAt": "2026-12-19T14:40:00Z",
+    "locale": "en_US",
+    "expected": {
+      "shouldPassPreFilter": true,
+      "direction": "declined",
+      "isPending": false,
+      "amount": "89.00",
+      "currencyCode": "USD",
+      "cleanMerchantContains": "Best Buy",
+      "cardLast4": "7721",
+      "expectedRoute": "needsReview"
+    }
+  }
+]

@@ -1,66 +1,48 @@
+import SwiftData
 import SwiftUI
 
-/// Neutral placeholder view styled with the Warm Editorial Finance (Direction B) palette.
-/// Replace with real Ledger / Review / Trends / Sources tabs during Phase 2.
+/// 5-tab bottom bar shell: Ledger · Review · Budget · Insights · Settings.
 struct ContentView: View {
+    @Query(
+        filter: #Predicate<ReviewItem> { $0.statusRaw == "open" }
+    )
+    private var openReviews: [ReviewItem]
+
     var body: some View {
-        ZStack {
-            AppColor.canvas
-                .ignoresSafeArea()
-
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    Text("Spending")
-                        .font(.appScreenTitle)
-                        .foregroundStyle(AppColor.inkPrimary)
-
-                    Spacer()
-
-                    Text("PRIVATE • ON-DEVICE")
-                        .font(.appPill)
-                        .tracking(0.6)
-                        .foregroundStyle(AppColor.sage)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(AppColor.sageTint, in: Capsule())
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("CAPTURED SPENDING")
-                        .font(.appSectionHeader)
-                        .tracking(0.8)
-                        .foregroundStyle(AppColor.inkTertiary)
-
-                    Text("$0.00")
-                        .font(.appDisplay(40))
-                        .monospacedDigit()
-                        .foregroundStyle(AppColor.inkPrimary)
-
-                    Text("iOS 27+ · Ready for Phase 1 capture engine")
-                        .font(.footnote)
-                        .foregroundStyle(AppColor.inkSecondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(AppMetrics.heroPadding)
-                .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
-                        .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
-                )
-
-                Spacer()
+        TabView {
+            Tab("Ledger", systemImage: "list.bullet.rectangle") {
+                LedgerView()
             }
-            .padding(AppMetrics.screenMargin)
+
+            Tab("Review", systemImage: "tray") {
+                ReviewInboxView()
+            }
+            .badge(openReviews.count)
+
+            Tab("Budget", systemImage: "target") {
+                BudgetView()
+            }
+
+            Tab("Insights", systemImage: "chart.line.uptrend.xyaxis") {
+                InsightsView()
+            }
+
+            Tab("Settings", systemImage: "gearshape") {
+                SettingsView()
+            }
         }
+        .tint(AppColor.sage)
     }
 }
 
 #Preview("Light") {
     ContentView()
+        .modelContainer(PreviewFixtures.populatedContainer())
         .preferredColorScheme(.light)
 }
 
 #Preview("Warm Dark") {
     ContentView()
+        .modelContainer(PreviewFixtures.populatedContainer())
         .preferredColorScheme(.dark)
 }

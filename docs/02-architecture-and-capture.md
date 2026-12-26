@@ -95,13 +95,19 @@ flowchart TD
 Keep Shortcuts wiring ultra-minimal so users never build complex logic blocks:
 
 1. **`LogWalletTransactionIntent`**
-   - Parameters: `amount: Decimal?` / `currencyCode: String?`, `merchant: String`, `cardName: String?`, `transactionDate: Date?` *(actual Shortcuts parameter mapping verified against iOS 26/27 SDK `Transaction` entity types).*
-   - Exposed cleanly for Wallet `Transaction` automations.
+   - Parameters: `amount: IntentCurrencyAmount` (Apple's native monetary type carrying exact `Decimal` + `currencyCode`), `merchant: String`, `cardName: String?`, `transactionDate: Date?`.
+   - Exposed via `parameterSummary` and `SpendingAppShortcuts` (`AppShortcutsProvider`) for Wallet `Transaction` automations.
 2. **`LogAlertTextIntent`**
-   - Parameters: `sourceType: CaptureSourceType` (`notification`, `sms`, `email`), `sourceAppOrSender: String`, `title: String?`, `body: String`, `receivedAt: Date?`.
+   - Parameters: `body: String` (only required field — minimizes setup to 1 variable tap), `sourceType: AlertSourceAppEnum` (default `.notification`), `sourceAppOrSender: String?`, `titleText: String?`, `receivedAt: Date?`.
    - Reusable across Notification, Message, and Email automations.
-3. **`TestCaptureIntent`** (optional helper)
-   - Allows the onboarding flow or user to verify Shortcuts → Tally communication works end-to-end without waiting for a real purchase.
+3. **`TestCaptureIntent`**
+   - Registered in `SpendingAppShortcuts` so users can confirm Shortcuts → App capture works end-to-end without waiting for a real purchase.
+4. **Apple Shortcuts Automation Constraint (Verified on Device):**
+   - iOS **does not** provide any API or URL scheme to programmatically create, pre-fill, or silently enable a **Personal Automation**, and Shortcuts' AI "Describe a Shortcut" builder directs third-party App Intents back to the manual editor.
+   - **Verified on-device iOS 27 setup flow:**
+     - **Notification:** `Edit (top right) → Automation → Notification → pick bank apps → search Log Spending Alert → Body → Select Variable → Notification → turn off Show When Run`.
+     - **Wallet:** `Edit (top right) → Automation → Wallet → search Log Wallet Transaction → 0 → Select Variable → Transaction → turn off Show When Run`.
+   - **Email/SMS triggers dropped (verified on device):** Both `Email` and `Message` triggers strictly require a sender filter in iOS 27, which fails with rotating bank short codes and alert addresses. Users who want email/SMS alerts can instead select Mail/Gmail/Outlook/Messages inside the single `Notification` trigger (or use Phase 4 CSV/PDF import).
 
 ### Execution & Reliability Design
 - **Write-ahead persistence:** Inside the Intent's `perform()`, **immediately save** the `RawCaptureEvent` to SwiftData with `status = .pending` before doing heavier work. That way, even if iOS terminates a background execution or the device is locked/memory-pressured, the event is never lost.

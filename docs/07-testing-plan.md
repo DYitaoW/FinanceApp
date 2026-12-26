@@ -92,7 +92,9 @@ Run on a real iPhone on **iOS 26** and (if available) **iOS 27** before declarin
 - [ ] **Focus Mode / Scheduled Summary:** Deliver a test alert during Do Not Disturb / Scheduled Summary and record whether it triggers immediately or upon summary delivery.
 - [ ] **Background kill / deferral recovery:** Verify a `.pending` `RawCaptureEvent` persisted during a simulated LLM busy/unavailable state finishes processing cleanly on next foreground launch.
 - [ ] **Apple Intelligence disabled test:** Toggle Apple Intelligence **Off** on device → verify **local regex fallback** takes over seamlessly with zero network calls.
-- [ ] **Zero-network verification:** Enable Airplane Mode → run test alerts → confirm full parsing, merchant cleanup, dedup, and storage succeed offline.
+- [ ] **Historical FX Conversion (Frankfurter):** Tap **EUR Alert** in Sources (`18,50 €`) → confirm `LedgerView` totals it inside a single USD total, `LedgerRowView` shows the original `18,50 €` underneath, and `TransactionDetailView` shows `1 EUR = ... USD · <date>`. Confirm old transactions keep their snapshotted rate and do not shift across launches.
+- [ ] **Offline / `Auto-convert` off:** Turn off `Auto-convert` or enable Airplane Mode → confirm foreign transactions stay marked `Pending FX` without crashing and backfill once back online.
+- [ ] **Zero transaction data leakage:** Verify only `api.frankfurter.dev/v1/{date}?from=<base>` (or `/latest`) is ever requested — no amounts, merchants, or `to=` pairs sent.
 - [ ] **Double-trigger dedup dogfooding:** Use Apple Pay on a card that *also* sends a bank push alert → verify Wallet + Alert merge automatically into **one** transaction with **2 linked `RawCaptureEvent` records** and working `Undo Merge`.
 - [ ] **Export & Recovery:** Confirm CSV / JSON export produces valid, accurate totals matching the Ledger.
 

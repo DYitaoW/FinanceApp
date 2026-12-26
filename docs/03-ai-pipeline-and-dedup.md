@@ -1,6 +1,7 @@
 # 03 — AI Extraction Pipeline, Merchant Cleanup & Deduplication
 
-> **Goal:** Turn messy, inconsistent bank alerts into trustworthy, clean, duplicate-free transactions—**on-device**, with full auditability when uncertain.
+> **Goal:** Turn messy, inconsistent bank alerts into trustworthy, clean, duplicate-free transactions—**on-device**, with full auditability when uncertain.  
+> **Implementation note:** Currently running `RegexExtractor` (`regex-v1.0`) behind the `TransactionExtracting` protocol so collection, deduplication, and aggregation are proven first. `FoundationModels` drops in later as an implementation of the same protocol without changing storage or dedup.
 
 ---
 
@@ -129,8 +130,13 @@ Clean merchant names make the ledger feel polished and improve deduplication & r
 2. **Local `MerchantAlias` Lookup (Highest Priority):**
    - Before using the LLM's cleaned name or category, check `MerchantAlias` for a match on the normalized descriptor pattern.
    - Whenever the user edits a merchant name or category in the app, prompt or silently save an alias rule (*"Always clean `SQ *BLUE BTL` → `Blue Bottle Coffee` · Coffee"*).
-3. **Zero-LLM Fast Path for Known Merchants:**
-   - Repeat purchases from a recognized Wallet descriptor match `MerchantAlias` immediately with consistent name and category.
+3. **Curated Merchant Catalog & Word-Boundary Rules (`MerchantCatalog.json` + `MerchantCategorizer.swift`):**
+   - Priority order: User `MerchantAlias` → Curated US/international brand catalog (longest/most-specific pattern first, e.g., `uber eats` > `uber`, `costco gas` > `costco`) → Word-boundary keyword rules (`(?:^|\s)pattern(?:$|\s)` so `"tea"` never matches `"Steam"` or `"Steakhouse"`).
+   - Punctuation (`*`, `_`, `.`, `-`, `/`) normalizes to spaces before matching so descriptors like `WL*STEAM_PURCHASE` resolve cleanly to `Steam` · `Entertainment`.
+4. **Layer 4 On-Device AI Fallback (`FoundationModelCategorizer.swift`):**
+   - Only invoked when user `MerchantAlias`, `MerchantCatalog`, and word-boundary keyword rules all return `"Other"`.
+   - Uses `SystemLanguageModel.default` with `@Generable` (`cleanMerchant` + `SuggestedCategory` enum); gracefully returns `nil` when Apple Intelligence is off/unsupported.
+   - Caches result locally as `MerchantAlias(createdByUser: false, isAISuggested: true)` so repeat visits skip inference, **flags `Transaction.isCategoryAISuggested = true`**, routes to **Needs Review** (`aiCategoryCheck`), and renders a terracotta **`sparkles`** badge across Ledger, Review, and Detail until the user approves or edits once.
 
 ---
 

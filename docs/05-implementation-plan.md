@@ -29,13 +29,13 @@
 - Seed default categories and common processor-prefix cleanup rules.
 
 ### Milestone 1.3: Capture Pipeline
-- `PreFilter.swift` (fast regex/keyword gate, tuned for high recall).
-- `ExtractionService.swift` (`FoundationModels` `LanguageModelSession` + `@Generable` schema + exact `Decimal`/locale cross-check + locked local regex fallback).
-- `IngestionCoordinator.swift` (serial Swift `actor` guarding SwiftData writes & dedup against rapid-fire notification bursts).
-- `MerchantNormalizer.swift` (prefix/noise stripping + `MerchantAlias` lookup).
-- `DeduplicationEngine.swift` (weighted scoring 0–100 + restaurant tip delta special case).
-- `ConfidenceRouter.swift` (Auto-Verified vs. Needs Review vs. Filtered Out).
-- `PendingQueueProcessor.swift` (re-processes deferred/failed events on foreground & `BGProcessingTask`).
+- `PreFilter.swift` *(Implemented)* — fast regex/keyword gate, tuned for high recall, plus redacted preview detection.
+- `BoilerplateStripper.swift` & `DecimalParser.swift` *(Implemented)* — HTML/footer stripping & exact US/EU `Decimal` extraction.
+- `ExtractionService.swift` — `TransactionExtracting` protocol + `RegexExtractor` *(Implemented)*; `FoundationModels` `LanguageModelSession` + `@Generable` layer deferred until deterministic collection/storage is verified.
+- `IngestionCoordinator.swift` *(Implemented)* — `@ModelActor` serial Swift `actor` guarding SwiftData writes, idempotency, write-ahead save, and dedup.
+- `MerchantNormalizer.swift` *(Implemented)* — prefix/noise stripping, smart casing, acronym preservation, token similarity.
+- `DeduplicationEngine.swift` *(Implemented)* — weighted scoring 0–100 + restaurant tip delta & gas/hotel hold special cases.
+- `PendingQueueProcessor` — foreground/launch reprocessing & 30-day filtered-out pruning wired inside `IngestionCoordinator` + `MyApp.swift`. *(Background `BGProcessingTask` registration pending.)*
 
 ### Milestone 1.4: App Intents & OS Tiering
 - `LogWalletTransactionIntent` (Wallet `Transaction` trigger).

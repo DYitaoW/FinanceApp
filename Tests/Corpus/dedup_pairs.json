@@ -1,0 +1,114 @@
+[
+  {
+    "id": "dedup_wallet_plus_push",
+    "first": {
+      "sourceType": "wallet",
+      "amount": "6.75",
+      "currencyCode": "USD",
+      "merchant": "BLUE BOTTLE #104",
+      "cardLast4": "4821",
+      "isPending": false,
+      "occurredAt": "2026-12-25T14:14:00Z"
+    },
+    "second": {
+      "sourceType": "notification",
+      "amount": "6.75",
+      "currencyCode": "USD",
+      "merchant": "SQ *BLUE BOTTLE",
+      "cardLast4": "4821",
+      "isPending": false,
+      "occurredAt": "2026-12-25T14:14:20Z"
+    },
+    "expectedDecision": "autoMerge"
+  },
+  {
+    "id": "dedup_tip_update",
+    "first": {
+      "sourceType": "notification",
+      "amount": "50.00",
+      "currencyCode": "USD",
+      "merchant": "TST* OSTERIA BISTRO",
+      "cardLast4": "4821",
+      "isPending": true,
+      "categoryName": "Dining",
+      "occurredAt": "2026-12-24T20:00:00Z"
+    },
+    "second": {
+      "sourceType": "notification",
+      "amount": "60.00",
+      "currencyCode": "USD",
+      "merchant": "OSTERIA BISTRO",
+      "cardLast4": "4821",
+      "isPending": false,
+      "categoryName": "Dining",
+      "occurredAt": "2026-12-25T20:00:00Z"
+    },
+    "expectedDecision": "pendingTipUpdate"
+  },
+  {
+    "id": "dedup_gas_hold",
+    "first": {
+      "sourceType": "notification",
+      "amount": "1.00",
+      "currencyCode": "USD",
+      "merchant": "SHELL SERVICE STATION",
+      "cardLast4": "1102",
+      "isPending": true,
+      "occurredAt": "2026-12-24T10:00:00Z"
+    },
+    "second": {
+      "sourceType": "notification",
+      "amount": "48.32",
+      "currencyCode": "USD",
+      "merchant": "SHELL SERVICE STATION",
+      "cardLast4": "1102",
+      "isPending": false,
+      "occurredAt": "2026-12-25T10:00:00Z"
+    },
+    "expectedDecision": "holdReplacement"
+  },
+  {
+    "id": "dedup_different_cards_must_not_merge",
+    "first": {
+      "sourceType": "wallet",
+      "amount": "6.75",
+      "currencyCode": "USD",
+      "merchant": "Blue Bottle Coffee",
+      "cardLast4": "4821",
+      "isPending": false,
+      "occurredAt": "2026-12-25T14:14:00Z"
+    },
+    "second": {
+      "sourceType": "notification",
+      "amount": "6.75",
+      "currencyCode": "USD",
+      "merchant": "Blue Bottle Coffee",
+      "cardLast4": "1102",
+      "isPending": false,
+      "occurredAt": "2026-12-25T14:14:20Z"
+    },
+    "expectedDecision": "distinct"
+  },
+  {
+    "id": "dedup_two_identical_rapid_taps",
+    "first": {
+      "sourceType": "wallet",
+      "amount": "4.50",
+      "currencyCode": "USD",
+      "merchant": "VENDING MACHINE",
+      "cardLast4": "4821",
+      "isPending": false,
+      "occurredAt": "2026-12-25T11:00:00Z"
+    },
+    "second": {
+      "sourceType": "wallet",
+      "amount": "4.50",
+      "currencyCode": "USD",
+      "merchant": "VENDING MACHINE",
+      "cardLast4": "4821",
+      "isPending": false,
+      "occurredAt": "2026-12-25T11:00:50Z"
+    },
+    "expectedDecision": "notAutoMerged"
+  }
+]

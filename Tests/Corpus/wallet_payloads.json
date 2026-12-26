@@ -1,0 +1,53 @@
+[
+  {
+    "id": "wallet_001",
+    "sourceType": "wallet",
+    "sourceAppOrSender": "Apple Wallet",
+    "structuredAmount": "6.75",
+    "structuredCurrency": "USD",
+    "structuredMerchant": "BLUE BOTTLE #104",
+    "structuredCardName": "Sapphire 4821",
+    "receivedAt": "2026-12-25T14:14:00Z",
+    "expected": {
+      "direction": "purchase",
+      "amount": "6.75",
+      "currencyCode": "USD",
+      "cleanMerchantContains": "Blue Bottle",
+      "cardLast4": "4821"
+    }
+  },
+  {
+    "id": "wallet_002",
+    "sourceType": "wallet",
+    "sourceAppOrSender": "Apple Wallet",
+    "structuredAmount": "19.40",
+    "structuredCurrency": "USD",
+    "structuredMerchant": "UBER *TRIP HELP.UBER.COM",
+    "structuredCardName": "Sapphire 4821",
+    "receivedAt": "2026-12-24T17:10:00Z",
+    "expected": {
+      "direction": "purchase",
+      "amount": "19.40",
+      "currencyCode": "USD",
+      "cleanMerchantContains": "Uber",
+      "cardLast4": "4821"
+    }
+  },
+  {
+    "id": "wallet_003",
+    "sourceType": "wallet",
+    "sourceAppOrSender": "Apple Wallet",
+    "structuredAmount": "48.00",
+    "structuredCurrency": "CAD",
+    "structuredMerchant": "SQ *NORTH CAFE",
+    "structuredCardName": "Amex Cobalt 1102",
+    "receivedAt": "2026-12-23T09:05:00Z",
+    "expected": {
+      "direction": "purchase",
+      "amount": "48.00",
+      "currencyCode": "CAD",
+      "cleanMerchantContains": "North Cafe",
+      "cardLast4": "1102"
+    }
+  }
+]

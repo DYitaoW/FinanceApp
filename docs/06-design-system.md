@@ -12,6 +12,7 @@
 2. **Evidence & Auditability First:** Every number has a quiet paper trail—subtle source tags (`Wallet`, `Alert`, `SMS`, `Email`, `Merged`) and monospace raw alert insets communicate transparency without cluttering the ledger.
 3. **Flat Editorial Hierarchy:** Prefer subtle surface shifts and **1px warm hairline borders** over heavy drop shadows or glowing gradients.
 4. **Numerals as Typography:** Large dollar totals use a classic **serif display** typeface (`New York`) for character and poise, while transaction list amounts use **tabular sans-serif** (`monospacedDigit()`) so columns align cleanly down the page.
+5. **Short, Direct UI Copy:** Never add explanatory paragraphs when a crisp label, badge, or number works. Every SwiftUI view/component lives in its own file and ships with a working `#Preview`.
 
 ---
 
@@ -98,11 +99,12 @@ Uses **system-native** Apple typefaces so there are zero custom font licensing c
 - Title + single-line status (`"Live · Last capture 4m ago"` or `"3 apps connected"`).
 - Expandable active onboarding card highlights current step with a `tallySage` hairline border and a single primary CTA: **"Open Shortcuts →"**.
 
-### 5.6 Quiet Tab Bar (4 Tabs)
+### 5.6 Quiet Tab Bar (5 Tabs — Left to Right)
 1. **Ledger** (`list.bullet.rectangle`) — Home spending feed & totals.
 2. **Review** (`tray`) — Needs Review inbox (shows small `tallyTerracotta` dot or count when > 0; serene empty state when 0).
-3. **Trends** (`chart.line.uptrend.xyaxis`) — Lightweight in Phase 1 (monthly totals + category snapshot), expands in Phase 2/3.
-4. **Sources** (`square.stack.3d.up`) — Capture setup, Capture Health, Card linker, Filtered Out log.
+3. **Budget** (`target`) — Placeholder for budgeting, category caps, and savings goals (`docs/pages/budget.md`).
+4. **Insights** (`chart.line.uptrend.xyaxis`) — Placeholder for charts, graphs, on-device AI assistant, recurring trends, and deals/discounts (`docs/pages/insights.md`).
+5. **Settings** (`gearshape`) — Capture sources, Shortcuts setup, Currency/FX, Filtered Out log, preferences, privacy, and export (`docs/pages/settings.md`).
 
 ---
 
