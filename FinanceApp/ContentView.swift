@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-/// 5-tab bottom bar shell: Ledger · Review · Budget · Insights · Settings.
+/// 5-tab bottom bar shell: Ledger · Assistant · Budget · Insights · Settings.
 struct ContentView: View {
     @Query(
         filter: #Predicate<ReviewItem> { $0.statusRaw == "open" }
@@ -13,11 +13,11 @@ struct ContentView: View {
             Tab("Ledger", systemImage: "list.bullet.rectangle") {
                 LedgerView()
             }
-
-            Tab("Review", systemImage: "tray") {
-                ReviewInboxView()
-            }
             .badge(openReviews.count)
+
+            Tab("Assistant", systemImage: "sparkles") {
+                AssistantView()
+            }
 
             Tab("Budget", systemImage: "target") {
                 BudgetView()

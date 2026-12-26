@@ -92,6 +92,18 @@ nonisolated struct IngestionResult: Sendable {
 nonisolated enum AppPreferences {
     static let defaultCurrencyKey = "app.preferences.defaultCurrencyCode"
     static let autoConvertFXKey = "app.preferences.autoConvertFX"
+    static let unlockedMonthsKey = "app.preferences.unlockedBudgetMonths"
+
+    static func unlockedMonthKeys() -> Set<String> {
+        let raw = UserDefaults.standard.string(forKey: unlockedMonthsKey) ?? ""
+        return Set(raw.split(separator: ",").map(String.init).filter { !$0.isEmpty })
+    }
+
+    static func unlockMonth(_ monthKey: String) {
+        var keys = unlockedMonthKeys()
+        keys.insert(monthKey)
+        UserDefaults.standard.set(keys.sorted().joined(separator: ","), forKey: unlockedMonthsKey)
+    }
 
     static let supportedHomeCurrencies: [String] = [
         "USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF", "MXN"

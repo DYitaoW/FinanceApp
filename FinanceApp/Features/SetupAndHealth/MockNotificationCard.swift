@@ -3,55 +3,100 @@ import SwiftUI
 /// Schedules real local push notifications so the user can test
 /// iOS 27+ Shortcuts `Notification` automations end-to-end.
 struct MockNotificationCard: View {
-    @State private var customTitle: String = "Chase"
-    @State private var customBody: String = "You spent $24.50 at SQ *TEST CAFE on card ending in 4821."
+    private enum Field: Hashable {
+        case title
+        case body
+    }
+
+    @State private var selectedGroup: String = "Purchase"
+    @State private var customTitle: String = MockAlertPreset.all[0].title
+    @State private var customBody: String = MockAlertPreset.all[0].body
     @State private var statusText: String?
+    @FocusState private var focusedField: Field?
+
+    private var groupPresets: [MockAlertPreset] {
+        MockAlertPreset.all.filter { $0.group == selectedGroup }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("MOCK NOTIFICATION")
-                .font(.appSectionHeader)
-                .tracking(0.8)
-                .foregroundStyle(AppColor.inkTertiary)
+            HStack {
+                Text("MOCK NOTIFICATION")
+                    .font(.appSectionHeader)
+                    .tracking(0.8)
+                    .foregroundStyle(AppColor.inkTertiary)
+
+                Spacer()
+
+                Button {
+                    pickRandom()
+                } label: {
+                    Label("Random", systemImage: "shuffle")
+                        .font(.appPill)
+                        .foregroundStyle(AppColor.sage)
+                }
+                .buttonStyle(.plain)
+            }
 
             TextField("Title", text: $customTitle)
                 .font(.footnote)
+                .focused($focusedField, equals: .title)
+                .submitLabel(.next)
+                .onSubmit { focusedField = .body }
                 .padding(10)
                 .background(AppColor.inset, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
 
-            TextField("Alert body", text: $customBody, axis: .vertical)
+            TextField("Alert body", text: $customBody)
                 .font(.footnote)
-                .lineLimit(2...4)
+                .focused($focusedField, equals: .body)
+                .submitLabel(.send)
+                .onSubmit { sendNotification() }
                 .padding(10)
                 .background(AppColor.inset, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
 
-            HStack(spacing: 8) {
-                presetButton("Chase") {
-                    customTitle = "Chase"
-                    customBody = "You spent $42.18 at SQ *RAMEN SHOP on card ending in 4821."
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(MockAlertPreset.groups, id: \.self) { group in
+                        Button {
+                            selectedGroup = group
+                        } label: {
+                            Text(group)
+                                .font(.appPill)
+                                .foregroundStyle(selectedGroup == group ? .white : AppColor.inkSecondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(selectedGroup == group ? AppColor.sage : AppColor.inset, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                presetButton("Refund") {
-                    customTitle = "Amex"
-                    customBody = "Your refund of $14.99 from TARGET #1042 was credited back to card ending in 1102."
-                }
-                presetButton("EUR") {
-                    customTitle = "N26"
-                    customBody = "You paid 18,50 € at BISTRO LUMIERE PARIS."
-                }
-                presetButton("OTP") {
-                    customTitle = "Chase"
-                    customBody = "Your verification code is 492811."
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(groupPresets) { preset in
+                        Button {
+                            customTitle = preset.title
+                            customBody = preset.body
+                        } label: {
+                            Text(preset.label)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(AppColor.inkPrimary)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 34)
+                                .background(AppColor.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
 
             Button {
-                Task {
-                    statusText = await MockNotificationScheduler.send(
-                        title: customTitle.trimmingCharacters(in: .whitespacesAndNewlines),
-                        body: customBody.trimmingCharacters(in: .whitespacesAndNewlines),
-                        delaySeconds: 3
-                    )
-                }
+                sendNotification()
             } label: {
                 Text("Send in 3s")
                     .font(.footnote.weight(.semibold))
@@ -75,18 +120,23 @@ struct MockNotificationCard: View {
         )
     }
 
-    private func presetButton(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(AppColor.inkPrimary)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 34)
-                .background(AppColor.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
-                )
+    private func pickRandom() {
+        guard let preset = MockAlertPreset.all.randomElement() else { return }
+        selectedGroup = preset.group
+        customTitle = preset.title
+        customBody = preset.body
+    }
+
+    private func sendNotification() {
+        focusedField = nil
+        let title = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = customBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            statusText = await MockNotificationScheduler.send(
+                title: title,
+                body: body,
+                delaySeconds: 3
+            )
         }
     }
 }

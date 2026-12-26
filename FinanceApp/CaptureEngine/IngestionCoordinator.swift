@@ -11,21 +11,83 @@ actor IngestionCoordinator {
     // MARK: - Seeding
 
     func seedDefaultCategoriesIfNeeded() throws {
-        let descriptor = FetchDescriptor<Category>()
-        let existingCount = try modelContext.fetchCount(descriptor)
-        guard existingCount == 0 else { return }
+        let catDescriptor = FetchDescriptor<Category>()
+        var categories = try modelContext.fetch(catDescriptor)
+        var didChange = false
 
-        for (index, seed) in Category.defaultSeeds.enumerated() {
-            let category = Category(
-                name: seed.name,
-                symbolName: seed.symbol,
-                colorToken: seed.color,
-                isSystem: true,
-                sortOrder: index
-            )
-            modelContext.insert(category)
+        if categories.isEmpty {
+            for (index, seed) in Category.defaultSeeds.enumerated() {
+                let category = Category(
+                    name: seed.name,
+                    symbolName: seed.symbol,
+                    colorToken: seed.color,
+                    isSystem: true,
+                    sortOrder: index
+                )
+                modelContext.insert(category)
+                categories.append(category)
+            }
+            didChange = true
         }
-        try modelContext.save()
+
+        // Seed default Unlimited BudgetRules (monthlyLimit == 0) for every spending category.
+        let existingRules = try modelContext.fetch(FetchDescriptor<BudgetRule>())
+        if !existingRules.contains(where: \.isOverallCap) {
+            modelContext.insert(BudgetRule(monthlyLimit: .zero, isOverallCap: true))
+            didChange = true
+        }
+
+        let coveredCategoryIDs = Set(existingRules.compactMap { $0.category?.id })
+        for category in categories {
+            guard category.name != "Income" && category.name != "Transfers & Payments" else { continue }
+            guard !coveredCategoryIDs.contains(category.id) else { continue }
+            modelContext.insert(BudgetRule(monthlyLimit: .zero, category: category))
+            didChange = true
+        }
+
+        if didChange {
+            try modelContext.save()
+        }
+    }
+
+    /// Runs local monthly auto-allocations for SavingsGoals once per month once the configured day arrives.
+    /// Stops automatically once a goal reaches its target amount.
+    func applyDueAutoAllocationsIfNeeded(now: Date = Date()) throws -> Int {
+        let calendar = Calendar.current
+        let dayOfMonth = calendar.component(.day, from: now)
+        let monthKey = BudgetCalculations.monthKey(from: now, calendar: calendar)
+
+        let goals = try modelContext.fetch(FetchDescriptor<SavingsGoal>())
+        var appliedCount = 0
+
+        for goal in goals {
+            guard goal.autoAllocateAmount > 0 else { continue }
+            guard !goal.isReached else { continue }
+            guard dayOfMonth >= max(1, min(28, goal.autoAllocateDay)) else { continue }
+            guard goal.lastAutoAllocatedMonthKey != monthKey else { continue }
+
+            let remaining = goal.targetAmount - goal.currentAmount
+            let actualAmount = min(goal.autoAllocateAmount, remaining)
+            guard actualAmount > 0 else { continue }
+
+            let contribution = SavingsContribution(
+                amount: actualAmount,
+                date: now,
+                note: "Monthly auto-allocation",
+                isAutoAllocation: true,
+                goal: goal
+            )
+            modelContext.insert(contribution)
+            goal.currentAmount += actualAmount
+            goal.lastAutoAllocatedMonthKey = monthKey
+            goal.updatedAt = now
+            appliedCount += 1
+        }
+
+        if appliedCount > 0 {
+            try modelContext.save()
+        }
+        return appliedCount
     }
 
     // MARK: - Main Ingestion Pipeline
@@ -467,25 +529,35 @@ actor IngestionCoordinator {
             let initialCategoryName = catalogMatch.category != "Other" ? catalogMatch.category : (candidate.suggestedCategoryName ?? "Other")
 
             if initialCategoryName == "Other",
-               (candidate.direction == .purchase || candidate.direction == .refund),
-               let aiGuess = await FoundationModelCategorizer.suggest(rawMerchant: rawMerchant, contextSnippet: cleanedText) {
-                cleanMerchant = aiGuess.cleanMerchant
-                resolvedCategory = try fetchCategory(named: aiGuess.categoryName)
-                isCategoryAISuggested = true
+               (candidate.direction == .purchase || candidate.direction == .refund) {
+                if let aiGuess = await FoundationModelCategorizer.suggest(
+                    rawMerchant: rawMerchant,
+                    amount: candidate.amount,
+                    currencyCode: candidate.currencyCode ?? defaultCurrency,
+                    contextSnippet: cleanedText
+                ) {
+                    cleanMerchant = aiGuess.cleanMerchant
+                    resolvedCategory = try fetchCategory(named: aiGuess.categoryName)
+                    isCategoryAISuggested = true
 
-                // Cache non-user AI alias so repeat visits don't re-invoke the model.
-                if !pattern.isEmpty {
-                    let cachedAlias = MerchantAlias(
-                        normalizedPattern: pattern,
-                        displayName: aiGuess.cleanMerchant,
-                        defaultCategory: resolvedCategory,
-                        createdByUser: false,
-                        isAISuggested: true
-                    )
-                    modelContext.insert(cachedAlias)
-                    resolvedAlias = cachedAlias
+                    // Cache non-user AI alias so repeat visits don't re-invoke the model.
+                    if !pattern.isEmpty {
+                        let cachedAlias = MerchantAlias(
+                            normalizedPattern: pattern,
+                            displayName: aiGuess.cleanMerchant,
+                            defaultCategory: resolvedCategory,
+                            createdByUser: false,
+                            isAISuggested: true
+                        )
+                        modelContext.insert(cachedAlias)
+                        resolvedAlias = cachedAlias
+                    }
+                } else {
+                    resolvedCategory = try fetchCategory(named: initialCategoryName)
                 }
             } else {
+                let matchedBy = catalogMatch.matchedPattern ?? initialCategoryName
+                AIDiagnosticLog.record("No AI needed: \"\(rawMerchant)\" → \(initialCategoryName) (\"\(matchedBy)\")", didUse: false)
                 resolvedCategory = try fetchCategory(named: initialCategoryName)
             }
         }

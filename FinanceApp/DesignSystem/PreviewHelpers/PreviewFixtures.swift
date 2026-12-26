@@ -168,12 +168,55 @@ enum PreviewFixtures {
             category: coffee
         )
 
+        let overallBudget = BudgetRule(monthlyLimit: 2000, upcomingBillsReserve: 184, isOverallCap: true)
+        let coffeeBudget = BudgetRule(monthlyLimit: 80, category: coffee)
+        let diningBudget = BudgetRule(monthlyLimit: 350, category: dining)
+        let groceriesBudget = BudgetRule(monthlyLimit: 500, category: groceries)
+        let goal1 = SavingsGoal(
+            name: "Emergency Fund",
+            targetAmount: 10000,
+            currentAmount: 4200,
+            autoAllocateAmount: 200,
+            autoAllocateDay: 1,
+            lastAutoAllocatedMonthKey: BudgetCalculations.monthKey(from: Date()),
+            sortOrder: 0
+        )
+        let goal2 = SavingsGoal(
+            name: "Japan Trip",
+            targetAmount: 3000,
+            currentAmount: 1450,
+            targetDate: Calendar.current.date(byAdding: .month, value: 10, to: Date()),
+            sortOrder: 1
+        )
+        let c1 = SavingsContribution(
+            amount: 200,
+            date: Date().addingTimeInterval(-86400 * 10),
+            note: "Monthly auto-allocate",
+            isAutoAllocation: true,
+            goal: goal1
+        )
+        let c2 = SavingsContribution(
+            amount: 150,
+            date: Date().addingTimeInterval(-86400 * 2),
+            note: nil,
+            isAutoAllocation: false,
+            goal: goal1
+        )
+
         context.insert(tx1)
         context.insert(tx2)
         context.insert(tx3)
         context.insert(tx4)
         context.insert(txPrev)
         context.insert(txRemoved)
+        context.insert(overallBudget)
+        context.insert(coffeeBudget)
+        context.insert(diningBudget)
+        context.insert(groceriesBudget)
+        context.insert(goal1)
+        context.insert(goal2)
+        context.insert(c1)
+        context.insert(c2)
         context.insert(e1a)
         context.insert(e1b)
         context.insert(e2)

@@ -17,6 +17,9 @@ final class Category {
     @Relationship(deleteRule: .nullify, inverse: \MerchantAlias.defaultCategory)
     var aliases: [MerchantAlias]? = []
 
+    @Relationship(deleteRule: .cascade, inverse: \BudgetRule.category)
+    var budgetRules: [BudgetRule]? = []
+
     init(
         id: UUID = UUID(),
         name: String,

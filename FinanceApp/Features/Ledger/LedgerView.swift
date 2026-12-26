@@ -56,6 +56,11 @@ struct LedgerView: View {
 
                 List {
                     summaryCard
+                        .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 10, trailing: AppMetrics.screenMargin))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+
+                    reviewRow
                         .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 16, trailing: AppMetrics.screenMargin))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
@@ -152,20 +157,9 @@ struct LedgerView: View {
                 .foregroundStyle(AppColor.inkPrimary)
 
             HStack(spacing: 10) {
-                if !openReviews.isEmpty {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(AppColor.terracotta)
-                            .frame(width: 7, height: 7)
-                        Text("\(openReviews.count) need review")
-                            .font(.footnote)
-                            .foregroundStyle(AppColor.terracotta)
-                    }
-                } else {
-                    Text("\(currentMonthTransactions.count) captured")
-                        .font(.footnote)
-                        .foregroundStyle(AppColor.inkSecondary)
-                }
+                Text("\(currentMonthTransactions.count) captured")
+                    .font(.footnote)
+                    .foregroundStyle(AppColor.inkSecondary)
 
                 if monthlySummary.pendingFXCount > 0 {
                     Text("· \(monthlySummary.pendingFXCount) pending FX")
@@ -182,6 +176,51 @@ struct LedgerView: View {
             RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
                 .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
         )
+    }
+
+    private var reviewRow: some View {
+        NavigationLink {
+            ReviewInboxView()
+        } label: {
+            HStack(spacing: 10) {
+                if !openReviews.isEmpty {
+                    Circle()
+                        .fill(AppColor.terracotta)
+                        .frame(width: 8, height: 8)
+                    Text("\(openReviews.count) need review")
+                        .font(.appMerchant)
+                        .foregroundStyle(AppColor.inkPrimary)
+                    Spacer()
+                    Text("Review")
+                        .font(.appPill)
+                        .foregroundStyle(AppColor.terracotta)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(AppColor.terracottaTint, in: Capsule())
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(AppColor.sage)
+                    Text("Review")
+                        .font(.appMerchant)
+                        .foregroundStyle(AppColor.inkPrimary)
+                    Spacer()
+                    Text("All caught up")
+                        .font(.caption)
+                        .foregroundStyle(AppColor.inkTertiary)
+                }
+            }
+            .padding(.horizontal, AppMetrics.cardPadding)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                    .stroke(openReviews.isEmpty ? AppColor.hairline : AppColor.terracotta.opacity(0.35), lineWidth: AppMetrics.hairlineWidth)
+            )
+        }
+        .navigationLinkIndicatorVisibility(.hidden)
+        .buttonStyle(.plain)
     }
 
     private var emptyState: some View {

@@ -49,6 +49,39 @@ public enum AppColor {
 
     /// Positive credits, refunds, income (#3E6B5C Light / #7DB49C Warm Dark)
     public static let refund = Color.dynamic(light: 0x3E6B5C, dark: 0x7DB49C)
+
+    // MARK: - Budget Threshold Colors (<65% sage · 65–79% yellow · 80–99% orange · 100%+ red)
+
+    /// 65%–79% warm ochre yellow (#C9A23F Light / #DFBF65 Warm Dark)
+    public static let budgetYellow = Color.dynamic(light: 0xC9A23F, dark: 0xDFBF65)
+
+    /// 80%–99% warm amber orange (#D47A3C Light / #E5955D Warm Dark)
+    public static let budgetOrange = Color.dynamic(light: 0xD47A3C, dark: 0xE5955D)
+
+    /// 100%+ muted editorial red (#B84B47 Light / #DE6E68 Warm Dark)
+    public static let budgetRed = Color.dynamic(light: 0xB84B47, dark: 0xDE6E68)
+
+    public static let budgetYellowTint = Color.dynamic(light: 0xF7F1DD, dark: 0x332D1B)
+    public static let budgetOrangeTint = Color.dynamic(light: 0xF9EAE0, dark: 0x38271D)
+    public static let budgetRedTint = Color.dynamic(light: 0xF7E4E3, dark: 0x382221)
+
+    public static func budgetStatusColor(forFraction fraction: Double) -> Color {
+        switch fraction {
+        case 1.0...: budgetRed
+        case 0.80..<1.0: budgetOrange
+        case 0.65..<0.80: budgetYellow
+        default: sage
+        }
+    }
+
+    public static func budgetStatusTint(forFraction fraction: Double) -> Color {
+        switch fraction {
+        case 1.0...: budgetRedTint
+        case 0.80..<1.0: budgetOrangeTint
+        case 0.65..<0.80: budgetYellowTint
+        default: sageTint
+        }
+    }
 }
 
 // MARK: - Layout & Spacing Constants

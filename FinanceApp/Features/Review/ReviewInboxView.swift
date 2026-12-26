@@ -15,62 +15,55 @@ struct ReviewInboxView: View {
     @Query private var allTransactions: [Transaction]
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Review")
-                            .font(.appScreenTitle)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if !openItems.isEmpty {
+                    Text("\(openItems.count) open")
+                        .font(.footnote)
+                        .foregroundStyle(AppColor.inkSecondary)
+                }
+
+                if openItems.isEmpty {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(AppColor.sageTint)
+                                .frame(width: 36, height: 36)
+                            Image(systemName: "checkmark")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(AppColor.sage)
+                        }
+
+                        Text("All caught up")
+                            .font(.appMerchant)
                             .foregroundStyle(AppColor.inkPrimary)
 
-                        if !openItems.isEmpty {
-                            Text("\(openItems.count) open")
-                                .font(.footnote)
-                                .foregroundStyle(AppColor.inkSecondary)
-                        }
+                        Spacer()
                     }
-
-                    if openItems.isEmpty {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(AppColor.sageTint)
-                                    .frame(width: 36, height: 36)
-                                Image(systemName: "checkmark")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(AppColor.sage)
-                            }
-
-                            Text("All caught up")
-                                .font(.appMerchant)
-                                .foregroundStyle(AppColor.inkPrimary)
-
-                            Spacer()
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(AppMetrics.cardPadding)
-                        .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
-                                .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(AppMetrics.cardPadding)
+                    .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                            .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                    )
+                } else {
+                    ForEach(openItems) { item in
+                        ReviewItemCard(
+                            item: item,
+                            duplicateTarget: lookupTransaction(id: item.candidateDuplicateID),
+                            modelContainer: modelContext.container
                         )
-                    } else {
-                        ForEach(openItems) { item in
-                            ReviewItemCard(
-                                item: item,
-                                duplicateTarget: lookupTransaction(id: item.candidateDuplicateID),
-                                modelContainer: modelContext.container
-                            )
-                        }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(AppMetrics.screenMargin)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(AppColor.canvas)
-            .toolbar(.hidden, for: .navigationBar)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(AppMetrics.screenMargin)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppColor.canvas)
+        .navigationTitle("Review")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func lookupTransaction(id: UUID?) -> Transaction? {
@@ -80,19 +73,25 @@ struct ReviewInboxView: View {
 }
 
 #Preview("Light") {
-    ReviewInboxView()
-        .modelContainer(PreviewFixtures.populatedContainer())
-        .preferredColorScheme(.light)
+    NavigationStack {
+        ReviewInboxView()
+    }
+    .modelContainer(PreviewFixtures.populatedContainer())
+    .preferredColorScheme(.light)
 }
 
 #Preview("Empty — Light") {
-    ReviewInboxView()
-        .modelContainer(PersistenceController(inMemory: true).container)
-        .preferredColorScheme(.light)
+    NavigationStack {
+        ReviewInboxView()
+    }
+    .modelContainer(PersistenceController(inMemory: true).container)
+    .preferredColorScheme(.light)
 }
 
 #Preview("Empty — Warm Dark") {
-    ReviewInboxView()
-        .modelContainer(PersistenceController(inMemory: true).container)
-        .preferredColorScheme(.dark)
+    NavigationStack {
+        ReviewInboxView()
+    }
+    .modelContainer(PersistenceController(inMemory: true).container)
+    .preferredColorScheme(.dark)
 }

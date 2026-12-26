@@ -36,6 +36,8 @@ struct SettingsView: View {
 
                     sourcesCard
 
+                    AIDiagnosticCard()
+
                     ShortcutsSetupCard()
 
                     CurrencySettingsCard(
