@@ -152,4 +152,17 @@ final class Transaction {
         if isMerged { return "Merged" }
         return sourceEvents?.first?.sourceType.displayName ?? "Captured"
     }
+
+    /// Concise origin label for transaction rows: `Auto`, `Manual`, or `Reviewed`.
+    var originBadge: String {
+        if sourceEvents?.isEmpty ?? true {
+            return "Manual"
+        }
+        if verificationState == .userConfirmed,
+           let items = reviewItems,
+           !items.isEmpty {
+            return "Reviewed"
+        }
+        return "Auto"
+    }
 }

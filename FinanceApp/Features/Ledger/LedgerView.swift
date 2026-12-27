@@ -56,14 +56,16 @@ struct LedgerView: View {
 
                 List {
                     summaryCard
-                        .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 10, trailing: AppMetrics.screenMargin))
+                        .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: openReviews.isEmpty ? 16 : 10, trailing: AppMetrics.screenMargin))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
 
-                    reviewRow
-                        .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 16, trailing: AppMetrics.screenMargin))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
+                    if !openReviews.isEmpty {
+                        reviewRow
+                            .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 16, trailing: AppMetrics.screenMargin))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
 
                     if groupedByDay.isEmpty {
                         emptyState
@@ -157,7 +159,7 @@ struct LedgerView: View {
                 .foregroundStyle(AppColor.inkPrimary)
 
             HStack(spacing: 10) {
-                Text("\(currentMonthTransactions.count) captured")
+                Text(currentMonthTransactions.count == 1 ? "1 Transaction Found" : "\(currentMonthTransactions.count) Transactions Found")
                     .font(.footnote)
                     .foregroundStyle(AppColor.inkSecondary)
 
@@ -183,32 +185,19 @@ struct LedgerView: View {
             ReviewInboxView()
         } label: {
             HStack(spacing: 10) {
-                if !openReviews.isEmpty {
-                    Circle()
-                        .fill(AppColor.terracotta)
-                        .frame(width: 8, height: 8)
-                    Text("\(openReviews.count) need review")
-                        .font(.appMerchant)
-                        .foregroundStyle(AppColor.inkPrimary)
-                    Spacer()
-                    Text("Review")
-                        .font(.appPill)
-                        .foregroundStyle(AppColor.terracotta)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(AppColor.terracottaTint, in: Capsule())
-                } else {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(AppColor.sage)
-                    Text("Review")
-                        .font(.appMerchant)
-                        .foregroundStyle(AppColor.inkPrimary)
-                    Spacer()
-                    Text("All caught up")
-                        .font(.caption)
-                        .foregroundStyle(AppColor.inkTertiary)
-                }
+                Circle()
+                    .fill(AppColor.terracotta)
+                    .frame(width: 8, height: 8)
+                Text("\(openReviews.count) need review")
+                    .font(.appMerchant)
+                    .foregroundStyle(AppColor.inkPrimary)
+                Spacer()
+                Text("Review")
+                    .font(.appPill)
+                    .foregroundStyle(AppColor.terracotta)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(AppColor.terracottaTint, in: Capsule())
             }
             .padding(.horizontal, AppMetrics.cardPadding)
             .padding(.vertical, 12)
@@ -216,7 +205,7 @@ struct LedgerView: View {
             .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
-                    .stroke(openReviews.isEmpty ? AppColor.hairline : AppColor.terracotta.opacity(0.35), lineWidth: AppMetrics.hairlineWidth)
+                    .stroke(AppColor.terracotta.opacity(0.35), lineWidth: AppMetrics.hairlineWidth)
             )
         }
         .navigationLinkIndicatorVisibility(.hidden)

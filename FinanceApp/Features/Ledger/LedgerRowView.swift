@@ -36,12 +36,12 @@ struct LedgerRowView: View {
                 }
 
                 HStack(spacing: 6) {
-                    Text(transaction.primarySourceBadge)
+                    Text(transaction.originBadge)
                         .font(.appPill)
-                        .foregroundStyle(transaction.isMerged ? AppColor.sage : AppColor.inkSecondary)
+                        .foregroundStyle(transaction.originBadge == "Reviewed" ? AppColor.sage : AppColor.inkSecondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(transaction.isMerged ? AppColor.sageTint : AppColor.inset, in: Capsule())
+                        .background(transaction.originBadge == "Reviewed" ? AppColor.sageTint : AppColor.inset, in: Capsule())
 
                     if let cardLabel = transaction.cardAccount?.shortLabel {
                         Text(cardLabel)
@@ -110,6 +110,9 @@ struct LedgerRowView: View {
         }
         if transaction.isExcludedFromTotals {
             return AppColor.inkTertiary
+        }
+        if transaction.direction == .purchase {
+            return AppColor.budgetRed
         }
         return AppColor.inkPrimary
     }

@@ -6,7 +6,7 @@ import UIKit
 /// Warm Editorial Finance (Direction B) Design Tokens.
 /// Supports Light (Alabaster) and Warm Dark (Espresso) appearances.
 /// App name is intentionally TBD; use neutral `App*` identifiers until finalized.
-public enum AppColor {
+public nonisolated enum AppColor {
 
     // MARK: - Surfaces & Borders
 
@@ -60,6 +60,9 @@ public enum AppColor {
 
     /// 100%+ muted editorial red (#B84B47 Light / #DE6E68 Warm Dark)
     public static let budgetRed = Color.dynamic(light: 0xB84B47, dark: 0xDE6E68)
+
+    /// Upcoming bills reserve sand segment (#D6CFC1 Light / #5B5E55 Warm Dark)
+    public static let reserve = Color.dynamic(light: 0xD6CFC1, dark: 0x5B5E55)
 
     public static let budgetYellowTint = Color.dynamic(light: 0xF7F1DD, dark: 0x332D1B)
     public static let budgetOrangeTint = Color.dynamic(light: 0xF9EAE0, dark: 0x38271D)
@@ -132,13 +135,12 @@ public extension Font {
 // MARK: - Dynamic Hex Color Helper
 
 public extension Color {
-    static func dynamic(light: UInt32, dark: UInt32) -> Color {
+    nonisolated static func dynamic(light: UInt32, dark: UInt32) -> Color {
         #if canImport(UIKit)
         return Color(
             UIColor { traits in
-                traits.userInterfaceStyle == .dark
-                    ? UIColor(hex: dark)
-                    : UIColor(hex: light)
+                let hex = traits.userInterfaceStyle == .dark ? dark : light
+                return UIColor(hex: hex)
             }
         )
         #else
@@ -146,7 +148,7 @@ public extension Color {
         #endif
     }
 
-    init(hex: UInt32, opacity: Double = 1.0) {
+    nonisolated init(hex: UInt32, opacity: Double = 1.0) {
         let r = Double((hex >> 16) & 0xFF) / 255.0
         let g = Double((hex >> 8) & 0xFF) / 255.0
         let b = Double(hex & 0xFF) / 255.0
@@ -156,7 +158,7 @@ public extension Color {
 
 #if canImport(UIKit)
 private extension UIColor {
-    convenience init(hex: UInt32, alpha: CGFloat = 1.0) {
+    nonisolated convenience init(hex: UInt32, alpha: CGFloat = 1.0) {
         let r = CGFloat((hex >> 16) & 0xFF) / 255.0
         let g = CGFloat((hex >> 8) & 0xFF) / 255.0
         let b = CGFloat(hex & 0xFF) / 255.0

@@ -14,6 +14,8 @@ final class SavingsGoal {
     var autoAllocateAmount: Decimal = Decimal.zero
     var autoAllocateDay: Int = 1
     var lastAutoAllocatedMonthKey: String?
+    /// Optional share (0–100) of month-end overall budget surplus allocated to this goal.
+    var surplusSharePercent: Int = 0
     var sortOrder: Int = 0
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
@@ -30,6 +32,7 @@ final class SavingsGoal {
         autoAllocateAmount: Decimal = Decimal.zero,
         autoAllocateDay: Int = 1,
         lastAutoAllocatedMonthKey: String? = nil,
+        surplusSharePercent: Int = 0,
         sortOrder: Int = 0
     ) {
         self.id = id
@@ -40,6 +43,7 @@ final class SavingsGoal {
         self.autoAllocateAmount = autoAllocateAmount
         self.autoAllocateDay = autoAllocateDay
         self.lastAutoAllocatedMonthKey = lastAutoAllocatedMonthKey
+        self.surplusSharePercent = max(0, min(100, surplusSharePercent))
         self.sortOrder = sortOrder
         self.createdAt = Date()
         self.updatedAt = Date()

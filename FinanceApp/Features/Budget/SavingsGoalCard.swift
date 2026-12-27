@@ -8,6 +8,7 @@ struct SavingsGoalCard: View {
     let targetAmount: Decimal
     let targetDate: Date?
     var autoAllocateAmount: Decimal = .zero
+    var surplusSharePercent: Int = 0
     var isReached: Bool = false
     let homeCurrency: String
     let onAdd: () -> Void
@@ -51,6 +52,12 @@ struct SavingsGoalCard: View {
 
                 if autoAllocateAmount > 0 && !isReached {
                     Text("Auto +\(BudgetCalculations.compactCurrency(autoAllocateAmount, code: homeCurrency))/mo")
+                        .font(.caption)
+                        .foregroundStyle(AppColor.inkTertiary)
+                }
+
+                if surplusSharePercent > 0 && !isReached {
+                    Text("Surplus \(surplusSharePercent)%")
                         .font(.caption)
                         .foregroundStyle(AppColor.inkTertiary)
                 }

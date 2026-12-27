@@ -46,7 +46,6 @@ final class Category {
         ("Health & Wellness", "heart", "sage"),
         ("Travel", "airplane", "sage"),
         ("Bills & Utilities", "bolt", "sage"),
-        ("Subscriptions", "arrow.triangle.2.circlepath", "sage"),
         ("Personal Care", "sparkles", "sage"),
         ("Income", "arrow.down.left", "refund"),
         ("Transfers & Payments", "arrow.left.arrow.right", "muted"),

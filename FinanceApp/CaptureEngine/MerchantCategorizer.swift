@@ -64,7 +64,6 @@ nonisolated enum MerchantCategorizer {
             ("Dining", ["restaurant", "dining", "ramen", "sushi", "pizza", "pizzeria", "burger", "tacos", "taqueria", "bistro", "steakhouse", "noodle", "kitchen", "eatery", "grill", "diner", "pub", "bar & grill", "izakaya", "thai", "pho"]),
             ("Transportation", ["gas station", "fuel", "gas", "parking", "garage", "transit", "subway", "railway", "metro", "rideshare", "taxi", "toll"]),
             ("Entertainment", ["cinema", "theatre", "theater", "arcade", "bowling", "concert", "tickets", "museum", "gaming", "games"]),
-            ("Subscriptions", ["subscription", "membership", "monthly plan", "annual plan"]),
             ("Health & Wellness", ["pharmacy", "dental", "dentist", "clinic", "hospital", "medical", "optometry", "gym", "fitness", "pilates", "yoga"]),
             ("Travel", ["airlines", "airline", "airways", "hotel", "inn", "resort", "lodging", "motel", "airport"]),
             ("Bills & Utilities", ["electric", "utility", "utilities", "internet", "broadband", "wireless", "mobile", "insurance"]),

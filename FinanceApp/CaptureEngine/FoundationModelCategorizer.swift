@@ -39,7 +39,6 @@ nonisolated enum FoundationModelCategorizer {
         case healthAndWellness = "Health & Wellness"
         case travel = "Travel"
         case billsAndUtilities = "Bills & Utilities"
-        case subscriptions = "Subscriptions"
         case personalCare = "Personal Care"
         case other = "Other"
     }

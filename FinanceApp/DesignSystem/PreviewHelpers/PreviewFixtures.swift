@@ -202,6 +202,16 @@ enum PreviewFixtures {
             isAutoAllocation: false,
             goal: goal1
         )
+        let recurring1 = RecurringExpense(
+            name: "Internet",
+            amount: 65,
+            currencyCode: "USD",
+            frequency: .monthly,
+            startDate: Date().addingTimeInterval(86400 * 3),
+            nextDueDate: Date().addingTimeInterval(86400 * 3),
+            isActive: true,
+            category: dining
+        )
 
         context.insert(tx1)
         context.insert(tx2)
@@ -217,6 +227,7 @@ enum PreviewFixtures {
         context.insert(goal2)
         context.insert(c1)
         context.insert(c2)
+        context.insert(recurring1)
         context.insert(e1a)
         context.insert(e1b)
         context.insert(e2)

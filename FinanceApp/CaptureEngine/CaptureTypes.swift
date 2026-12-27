@@ -93,6 +93,13 @@ nonisolated enum AppPreferences {
     static let defaultCurrencyKey = "app.preferences.defaultCurrencyCode"
     static let autoConvertFXKey = "app.preferences.autoConvertFX"
     static let unlockedMonthsKey = "app.preferences.unlockedBudgetMonths"
+    static let paydayEnabledKey = "app.preferences.paydayEnabled"
+    static let paydayFrequencyKey = "app.preferences.paydayFrequency"
+    static let paydayAnchorDateKey = "app.preferences.paydayAnchorDate"
+    static let paydayBudgetAmountKey = "app.preferences.paydayBudgetAmount"
+    static let pinnedCategoryIDsKey = "app.preferences.pinnedCategoryIDs"
+    static let surplusAutoSaveEnabledKey = "app.preferences.surplusAutoSaveEnabled"
+    static let lastSurplusProcessedMonthKey = "app.preferences.lastSurplusProcessedMonth"
 
     static func unlockedMonthKeys() -> Set<String> {
         let raw = UserDefaults.standard.string(forKey: unlockedMonthsKey) ?? ""

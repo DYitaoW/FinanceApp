@@ -1,7 +1,7 @@
-# 01 — Product Specification (Name TBD)
+# 01 — Product Specification (Kandy)
 
-> **Status:** Draft v0.2 — Pre-Xcode Ready  
-> **App Name:** **TBD** *(placeholder "Tally" appears in early UI mockups only — do not commit bundle ID or branding until decided)*  
+> **Status:** Active Development  
+> **App Name:** **Kandy** *(Home Screen: `Kandy`; App Store Connect listing: `Kandy - Private Money Tracking` — 30 chars exact)*  
 > **Platform:** iPhone only, **iOS 27+** *(simplifies capture pipeline: Wallet `Transaction` + `Notification` + `Email` + `Message` all natively available)*  
 > **Core Promise:** Accurate, automatic spending tracking with **zero bank logins**, **no cloud account**, and **100% on-device AI processing & storage**.
 

@@ -41,6 +41,8 @@ struct MockNotificationCard: View {
             TextField("Title", text: $customTitle)
                 .font(.footnote)
                 .focused($focusedField, equals: .title)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
                 .submitLabel(.next)
                 .onSubmit { focusedField = .body }
                 .padding(10)
@@ -49,6 +51,8 @@ struct MockNotificationCard: View {
             TextField("Alert body", text: $customBody)
                 .font(.footnote)
                 .focused($focusedField, equals: .body)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
                 .submitLabel(.send)
                 .onSubmit { sendNotification() }
                 .padding(10)

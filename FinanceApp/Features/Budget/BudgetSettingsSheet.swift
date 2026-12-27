@@ -1,0 +1,361 @@
+import Foundation
+import SwiftData
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Unified Budget Settings sheet: overall spending cap, payday cycle pacing,
+/// and direct link to the unified `Bills & Utilities` reserve rule.
+struct BudgetSettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+
+    @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
+    @AppStorage(AppPreferences.paydayEnabledKey) private var paydayEnabled: Bool = false
+    @AppStorage(AppPreferences.paydayFrequencyKey) private var paydayFrequencyRaw: String = PaydayFrequency.biweekly.rawValue
+    @AppStorage(AppPreferences.paydayAnchorDateKey) private var paydayAnchorTimestamp: Double = Date().timeIntervalSince1970
+    @AppStorage(AppPreferences.paydayBudgetAmountKey) private var paydayBudgetRaw: String = ""
+    @AppStorage(AppPreferences.surplusAutoSaveEnabledKey) private var surplusAutoSaveEnabled: Bool = false
+
+    @Query private var budgetRules: [BudgetRule]
+
+    private enum Field: Hashable {
+        case cap
+        case paydayBudget
+    }
+
+    @State private var cap: Decimal = .zero
+    @State private var capText: String = ""
+    @State private var paydayBudgetText: String = ""
+    @State private var editingBillsRule: BudgetRule?
+    @State private var showingSurplusSplit: Bool = false
+    @FocusState private var focusedField: Field?
+
+    private var overallRule: BudgetRule? {
+        budgetRules.first(where: \.isOverallCap)
+    }
+
+    private var billsRule: BudgetRule? {
+        budgetRules.first { !$0.isOverallCap && $0.category?.name == "Bills & Utilities" }
+    }
+
+    private var frequency: PaydayFrequency {
+        PaydayFrequency(rawValue: paydayFrequencyRaw) ?? .biweekly
+    }
+
+    private var anchorDateBinding: Binding<Date> {
+        Binding(
+            get: { Date(timeIntervalSince1970: paydayAnchorTimestamp) },
+            set: { paydayAnchorTimestamp = $0.timeIntervalSince1970 }
+        )
+    }
+
+    private var sheetHeight: CGFloat {
+        if !paydayEnabled { return 478 }
+        return frequency == .semimonthly ? 572 : 618
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Budget Settings")
+                        .font(.appScreenTitle)
+                        .foregroundStyle(AppColor.inkPrimary)
+
+                    Spacer()
+
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(AppColor.inkSecondary)
+                            .frame(width: 32, height: 32)
+                            .background(AppColor.inset, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Overall Cap Card
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("OVERALL CAP")
+                        .font(.appSectionHeader)
+                        .tracking(0.8)
+                        .foregroundStyle(AppColor.inkTertiary)
+                        .padding(.horizontal, 4)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            setCap(max(.zero, cap - Decimal(50)))
+                        } label: {
+                            Image(systemName: "minus")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(AppColor.inkPrimary)
+                                .frame(width: 40, height: 40)
+                                .background(AppColor.inset, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+
+                        HStack(spacing: 2) {
+                            Text(BudgetCalculations.currencySymbol(for: homeCurrency))
+                                .font(.title2.weight(.regular))
+                                .foregroundStyle(AppColor.inkSecondary)
+
+                            TextField("0", text: $capText)
+                                .keyboardType(.decimalPad)
+                                .font(.appDisplay(34))
+                                .monospacedDigit()
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(AppColor.inkPrimary)
+                                .focused($focusedField, equals: .cap)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                                .onChange(of: capText) { _, newValue in
+                                    if let parsed = DecimalParser.parseExactDecimal(newValue), parsed >= 0 {
+                                        cap = parsed
+                                    } else if newValue.trimmingCharacters(in: .whitespaces).isEmpty {
+                                        cap = .zero
+                                    }
+                                }
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        Button {
+                            setCap(cap + Decimal(50))
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(AppColor.inkPrimary)
+                                .frame(width: 40, height: 40)
+                                .background(AppColor.inset, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                            .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                    .onTapGesture { focusedField = .cap }
+                }
+
+                // Pacing Card
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("PACING")
+                        .font(.appSectionHeader)
+                        .tracking(0.8)
+                        .foregroundStyle(AppColor.inkTertiary)
+                        .padding(.horizontal, 4)
+
+                    VStack(spacing: 0) {
+                        AppToggleRow(title: "Payday pacing", isOn: $paydayEnabled)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 46)
+
+                        if paydayEnabled {
+                            Divider().overlay(AppColor.hairline)
+
+                            HStack {
+                                Text("Frequency")
+                                    .font(.footnote)
+                                    .foregroundStyle(AppColor.inkSecondary)
+                                Spacer()
+                                Picker("Frequency", selection: $paydayFrequencyRaw) {
+                                    ForEach(PaydayFrequency.allCases, id: \.self) { option in
+                                        Text(option.displayName).tag(option.rawValue)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .tint(AppColor.inkPrimary)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 46)
+
+                            if frequency != .semimonthly {
+                                Divider().overlay(AppColor.hairline)
+
+                                DatePicker("Payday", selection: anchorDateBinding, displayedComponents: .date)
+                                    .font(.footnote)
+                                    .foregroundStyle(AppColor.inkSecondary)
+                                    .tint(AppColor.sage)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 46)
+                            }
+
+                            Divider().overlay(AppColor.hairline)
+
+                            HStack(spacing: 8) {
+                                Text("Payday budget")
+                                    .font(.footnote)
+                                    .foregroundStyle(AppColor.inkSecondary)
+                                Spacer()
+                                Text(BudgetCalculations.currencySymbol(for: homeCurrency))
+                                    .font(.footnote)
+                                    .foregroundStyle(AppColor.inkTertiary)
+                                TextField("Auto", text: $paydayBudgetText)
+                                    .keyboardType(.decimalPad)
+                                    .font(.footnote.weight(.semibold))
+                                    .monospacedDigit()
+                                    .multilineTextAlignment(.trailing)
+                                    .foregroundStyle(AppColor.inkPrimary)
+                                    .focused($focusedField, equals: .paydayBudget)
+                                    .autocorrectionDisabled()
+                                    .textInputAutocapitalization(.never)
+                                    .frame(minWidth: 90)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 46)
+                            .contentShape(Rectangle())
+                            .onTapGesture { focusedField = .paydayBudget }
+                        }
+                    }
+                    .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                            .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                    )
+                }
+
+                // Unified Bills Reserve & Month-End Surplus Links
+                VStack(spacing: 0) {
+                    if let billsRule {
+                        Button {
+                            editingBillsRule = billsRule
+                        } label: {
+                            HStack {
+                                Text("Bills & Utilities Reserve")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(AppColor.inkPrimary)
+                                Spacer()
+                                Text(billsRule.monthlyLimit > 0 ? BudgetCalculations.compactCurrency(billsRule.monthlyLimit, code: homeCurrency) : "∞")
+                                    .font(.footnote.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(AppColor.inkSecondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(AppColor.inkTertiary)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 46)
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().overlay(AppColor.hairline)
+                    }
+
+                    Button {
+                        showingSurplusSplit = true
+                    } label: {
+                        HStack {
+                            Text("Month-End Surplus")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(AppColor.inkPrimary)
+                            Spacer()
+                            Text(surplusAutoSaveEnabled ? "On" : "Off")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(surplusAutoSaveEnabled ? AppColor.sage : AppColor.inkSecondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppColor.inkTertiary)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 46)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                        .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                )
+
+                Button {
+                    save()
+                } label: {
+                    Text("Save Settings")
+                        .font(.appMerchant)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: AppMetrics.buttonMinHeight)
+                        .background(AppColor.sage, in: RoundedRectangle(cornerRadius: AppMetrics.buttonRadius, style: .continuous))
+                }
+            }
+            .padding(.horizontal, AppMetrics.screenMargin)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(AppColor.canvas.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        focusedField = nil
+                        #if canImport(UIKit)
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        #endif
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(AppColor.sage)
+                }
+            }
+            .onAppear {
+                setCap(overallRule?.monthlyLimit ?? .zero)
+                paydayBudgetText = paydayBudgetRaw
+            }
+            .sheet(item: $editingBillsRule) { rule in
+                EditCategoryBudgetSheet(
+                    rule: rule,
+                    spent: .zero,
+                    recentTransactions: [],
+                    homeCurrency: homeCurrency,
+                    paceFraction: nil
+                )
+            }
+            .sheet(isPresented: $showingSurplusSplit) {
+                SurplusSplitSheet()
+            }
+        }
+        .presentationBackground(AppColor.canvas)
+        .presentationDetents([.height(sheetHeight)])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func setCap(_ value: Decimal) {
+        cap = value
+        capText = value > 0 ? NSDecimalNumber(decimal: value).stringValue : ""
+    }
+
+    private func save() {
+        let finalCap = max(.zero, DecimalParser.parseExactDecimal(capText) ?? cap)
+        if let existing = overallRule {
+            existing.monthlyLimit = finalCap
+            existing.upcomingBillsReserve = .zero
+            existing.updatedAt = Date()
+        } else {
+            modelContext.insert(BudgetRule(monthlyLimit: finalCap, upcomingBillsReserve: .zero, isOverallCap: true))
+        }
+        if let parsed = DecimalParser.parseExactDecimal(paydayBudgetText), parsed > 0 {
+            paydayBudgetRaw = NSDecimalNumber(decimal: parsed).stringValue
+        } else {
+            paydayBudgetRaw = ""
+        }
+        try? modelContext.save()
+        dismiss()
+    }
+}
+
+#Preview("Light") {
+    BudgetSettingsSheet()
+        .modelContainer(PreviewFixtures.populatedContainer())
+        .preferredColorScheme(.light)
+}
+
+#Preview("Warm Dark") {
+    BudgetSettingsSheet()
+        .modelContainer(PreviewFixtures.populatedContainer())
+        .preferredColorScheme(.dark)
+}

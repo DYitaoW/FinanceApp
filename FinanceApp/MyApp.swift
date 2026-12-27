@@ -18,6 +18,8 @@ struct MyApp: App {
                     let coordinator = IngestionCoordinator(modelContainer: container)
                     try? await coordinator.seedDefaultCategoriesIfNeeded()
                     _ = try? await coordinator.applyDueAutoAllocationsIfNeeded()
+                    _ = try? await coordinator.applyMonthEndSurplusIfNeeded()
+                    _ = try? await coordinator.applyDueRecurringExpensesIfNeeded()
                     _ = await coordinator.reprocessPendingEvents()
                     _ = await coordinator.backfillMissingConversions()
                     _ = try? await coordinator.pruneExpiredFilteredEvents(olderThanDays: 30)
@@ -27,6 +29,8 @@ struct MyApp: App {
                         Task {
                             let coordinator = IngestionCoordinator(modelContainer: container)
                             _ = try? await coordinator.applyDueAutoAllocationsIfNeeded()
+                            _ = try? await coordinator.applyMonthEndSurplusIfNeeded()
+                            _ = try? await coordinator.applyDueRecurringExpensesIfNeeded()
                             _ = await coordinator.reprocessPendingEvents()
                             _ = await coordinator.backfillMissingConversions()
                         }

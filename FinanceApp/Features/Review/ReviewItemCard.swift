@@ -36,51 +36,43 @@ struct ReviewItemCard: View {
             }
 
             if let tx = item.transaction {
-                if let raw = tx.sourceEvents?.first?.combinedDisplayText {
-                    Text(raw)
-                        .font(.appRawAlert)
-                        .foregroundStyle(AppColor.inkPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(AppColor.inset, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
-                }
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tx.cleanMerchant)
-                            .font(.appMerchant)
-                            .foregroundStyle(AppColor.inkPrimary)
-                        Text(tx.direction.displayName)
-                            .font(.caption)
-                            .foregroundStyle(AppColor.inkSecondary)
-                    }
-                    Spacer()
-                    Text(formatCurrency(tx.amount, code: tx.currencyCode))
-                        .font(.appCardAmount)
-                        .monospacedDigit()
-                        .foregroundStyle(AppColor.inkPrimary)
-                }
-
                 if let duplicateTarget {
-                    Divider().overlay(AppColor.hairline)
-                    HStack {
-                        Text("\(duplicateTarget.cleanMerchant) · \(duplicateTarget.primarySourceBadge)")
-                            .font(.footnote)
-                            .foregroundStyle(AppColor.inkSecondary)
-                        Spacer()
-                        Text(formatCurrency(duplicateTarget.amount, code: duplicateTarget.currencyCode))
-                            .font(.footnote.weight(.medium))
-                            .monospacedDigit()
-                            .foregroundStyle(AppColor.inkPrimary)
-                    }
+                    transactionComparisonBlock(label: "NEW", transaction: tx)
+
+                    transactionComparisonBlock(label: "EXISTING MATCH", transaction: duplicateTarget)
 
                     actionButtons(
-                        primary: "Merge",
+                        primary: "Ignore Duplicate",
                         secondary: "Keep Both",
                         onPrimary: { await run { try await $0.mergeDuplicate(reviewItemID: item.id) } },
                         onSecondary: { await run { try await $0.keepBothDuplicates(reviewItemID: item.id) } }
                     )
                 } else {
+                    if let raw = tx.sourceEvents?.first?.combinedDisplayText {
+                        Text(raw)
+                            .font(.appRawAlert)
+                            .foregroundStyle(AppColor.inkPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(AppColor.inset, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
+                    }
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tx.cleanMerchant)
+                                .font(.appMerchant)
+                                .foregroundStyle(AppColor.inkPrimary)
+                            Text(tx.direction.displayName)
+                                .font(.caption)
+                                .foregroundStyle(AppColor.inkSecondary)
+                        }
+                        Spacer()
+                        Text(signedAmount(for: tx))
+                            .font(.appCardAmount)
+                            .monospacedDigit()
+                            .foregroundStyle(amountColor(for: tx))
+                    }
+
                     actionButtons(
                         primary: "Approve",
                         secondary: "Ignore",
@@ -96,6 +88,88 @@ struct ReviewItemCard: View {
             RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
                 .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
         )
+    }
+
+    private func transactionComparisonBlock(label: String, transaction: Transaction) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(label)
+                    .font(.appSectionHeader)
+                    .tracking(0.8)
+                    .foregroundStyle(label == "NEW" ? AppColor.terracotta : AppColor.sage)
+
+                Spacer()
+
+                Text(transaction.occurredAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(AppColor.inkTertiary)
+            }
+
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(transaction.cleanMerchant)
+                        .font(.appMerchant)
+                        .foregroundStyle(AppColor.inkPrimary)
+                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        Text(transaction.originBadge)
+                            .font(.appPill)
+                            .foregroundStyle(transaction.originBadge == "Reviewed" ? AppColor.sage : AppColor.inkSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(transaction.originBadge == "Reviewed" ? AppColor.sageTint : AppColor.surface, in: Capsule())
+
+                        if let cardLabel = transaction.cardAccount?.shortLabel {
+                            Text(cardLabel)
+                                .font(.appPill)
+                                .foregroundStyle(AppColor.inkTertiary)
+                        }
+
+                        if transaction.isPending {
+                            Text("Pending")
+                                .font(.appPill)
+                                .foregroundStyle(AppColor.terracotta)
+                        }
+                    }
+                }
+
+                Spacer()
+
+                Text(signedAmount(for: transaction))
+                    .font(.appCardAmount)
+                    .monospacedDigit()
+                    .foregroundStyle(amountColor(for: transaction))
+            }
+
+            if let raw = transaction.sourceEvents?.first?.combinedDisplayText {
+                Text(raw)
+                    .font(.appRawAlert)
+                    .foregroundStyle(AppColor.inkSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(AppColor.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+        .padding(12)
+        .background(AppColor.inset, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
+    }
+
+    private func signedAmount(for tx: Transaction) -> String {
+        let formatted = formatCurrency(tx.amount, code: tx.currencyCode)
+        switch tx.direction {
+        case .refund, .income: return "+\(formatted)"
+        case .purchase: return "-\(formatted)"
+        default: return formatted
+        }
+    }
+
+    private func amountColor(for tx: Transaction) -> Color {
+        if tx.direction == .refund || tx.direction == .income { return AppColor.refund }
+        if tx.isExcludedFromTotals { return AppColor.inkTertiary }
+        if tx.direction == .purchase { return AppColor.budgetRed }
+        return AppColor.inkPrimary
     }
 
     private func actionButtons(

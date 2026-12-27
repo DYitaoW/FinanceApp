@@ -169,9 +169,7 @@ struct TransactionDetailView: View {
             }
             .tint(AppColor.sage)
 
-            Toggle("Remember rule", isOn: $saveAliasRule)
-                .font(.footnote)
-                .tint(AppColor.sage)
+            AppToggleRow(title: "Remember rule", isOn: $saveAliasRule)
 
             Button {
                 Task {

@@ -31,9 +31,7 @@ struct CurrencySettingsCard: View {
 
             Divider().overlay(AppColor.hairline)
 
-            Toggle("Auto-convert", isOn: $autoConvert)
-                .font(.footnote)
-                .tint(AppColor.sage)
+            AppToggleRow(title: "Auto-convert", isOn: $autoConvert)
                 .onChange(of: autoConvert) { _, enabled in
                     if enabled {
                         Task {

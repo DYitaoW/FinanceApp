@@ -132,3 +132,54 @@ nonisolated enum ReviewStatus: String, Codable, CaseIterable, Sendable {
     case resolved
     case dismissed
 }
+
+/// Paycheck cycle cadence used for optional payday-based budget pacing.
+nonisolated enum PaydayFrequency: String, Codable, CaseIterable, Sendable {
+    case weekly
+    case biweekly
+    case semimonthly
+    case monthly
+
+    var displayName: String {
+        switch self {
+        case .weekly: "Weekly"
+        case .biweekly: "Every 2 Weeks"
+        case .semimonthly: "1st & 15th"
+        case .monthly: "Monthly"
+        }
+    }
+}
+
+/// Frequency options for manually added recurring expenses/bills.
+nonisolated enum RecurrenceFrequency: String, Codable, CaseIterable, Sendable {
+    case weekly
+    case biweekly
+    case monthly
+    case quarterly
+    case yearly
+
+    var displayName: String {
+        switch self {
+        case .weekly: "Weekly"
+        case .biweekly: "Every 2 Weeks"
+        case .monthly: "Monthly"
+        case .quarterly: "Quarterly"
+        case .yearly: "Yearly"
+        }
+    }
+
+    func nextDate(after date: Date, calendar: Calendar = .current) -> Date {
+        switch self {
+        case .weekly:
+            return calendar.date(byAdding: .day, value: 7, to: date) ?? date.addingTimeInterval(86400 * 7)
+        case .biweekly:
+            return calendar.date(byAdding: .day, value: 14, to: date) ?? date.addingTimeInterval(86400 * 14)
+        case .monthly:
+            return calendar.date(byAdding: .month, value: 1, to: date) ?? date.addingTimeInterval(86400 * 30)
+        case .quarterly:
+            return calendar.date(byAdding: .month, value: 3, to: date) ?? date.addingTimeInterval(86400 * 90)
+        case .yearly:
+            return calendar.date(byAdding: .year, value: 1, to: date) ?? date.addingTimeInterval(86400 * 365)
+        }
+    }
+}

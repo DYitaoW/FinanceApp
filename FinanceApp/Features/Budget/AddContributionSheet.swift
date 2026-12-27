@@ -11,6 +11,7 @@ struct AddContributionSheet: View {
     let homeCurrency: String
 
     @State private var amountText: String = "100"
+    @FocusState private var isAmountFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -22,6 +23,9 @@ struct AddContributionSheet: View {
                 TextField("Amount", text: $amountText)
                     .keyboardType(.decimalPad)
                     .font(.appCardAmount)
+                    .focused($isAmountFocused)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
                     .padding(12)
                     .background(AppColor.inset, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
 
@@ -66,7 +70,7 @@ struct AddContributionSheet: View {
                 }
             }
             .padding(AppMetrics.screenMargin)
-            .background(AppColor.surface)
+            .background(AppColor.surface.ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { dismiss() } label: {
@@ -75,8 +79,17 @@ struct AddContributionSheet: View {
                             .foregroundStyle(AppColor.inkSecondary)
                     }
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        isAmountFocused = false
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(AppColor.sage)
+                }
             }
         }
+        .presentationBackground(AppColor.surface)
         .presentationDetents([.height(300)])
     }
 }

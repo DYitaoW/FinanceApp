@@ -6,6 +6,7 @@ struct PacingBarView: View {
     let spentFraction: Double
     var reserveFraction: Double = 0
     var paceFraction: Double?
+    var paydayFractions: [Double] = []
     var rawFraction: Double?
     var useThresholds: Bool = false
     var showTodayLabel: Bool = false
@@ -16,7 +17,7 @@ struct PacingBarView: View {
     }
 
     private var reserveColor: Color {
-        Color.dynamic(light: 0xD6CFC1, dark: 0x5B5E55)
+        AppColor.reserve
     }
 
     private var fillColor: Color {
@@ -35,6 +36,7 @@ struct PacingBarView: View {
             let safeReserve = reserveFraction.isFinite ? max(0, min(1, reserveFraction)) : 0
             let spentWidth = width * safeSpent
             let reserveWidth = min(max(0, width - spentWidth), width * safeReserve)
+            let combinedWidth = min(width, spentWidth + reserveWidth)
             let barCenterY = (barHeight + 10) / 2
 
             ZStack(alignment: .topLeading) {
@@ -43,19 +45,36 @@ struct PacingBarView: View {
                     .frame(width: width, height: barHeight)
                     .offset(y: barCenterY - barHeight / 2)
 
-                if reserveWidth > 0 {
-                    Rectangle()
-                        .fill(reserveColor)
-                        .frame(width: reserveWidth, height: barHeight)
-                        .offset(x: spentWidth, y: barCenterY - barHeight / 2)
-                        .clipShape(Capsule())
+                if combinedWidth > 0 {
+                    ZStack(alignment: .leading) {
+                        if spentWidth > 0 {
+                            Rectangle()
+                                .fill(fillColor)
+                                .frame(width: spentWidth, height: barHeight)
+                        }
+
+                        if reserveWidth > 0 {
+                            Rectangle()
+                                .fill(reserveColor)
+                                .frame(width: reserveWidth, height: barHeight)
+                                .offset(x: spentWidth)
+                        }
+                    }
+                    .frame(width: combinedWidth, height: barHeight, alignment: .leading)
+                    .clipShape(Capsule())
+                    .offset(y: barCenterY - barHeight / 2)
                 }
 
-                if spentWidth > 0 {
-                    Capsule()
-                        .fill(fillColor)
-                        .frame(width: spentWidth, height: barHeight)
-                        .offset(y: barCenterY - barHeight / 2)
+                // Subtle payday pacing guide ticks (visually softer than `Today`).
+                ForEach(Array(paydayFractions.enumerated()), id: \.offset) { _, frac in
+                    if frac.isFinite {
+                        let clamped = max(0, min(1, frac))
+                        let x = max(0, min(max(0, width - 2), width * clamped - 1))
+                        Capsule()
+                            .fill(AppColor.sage.opacity(0.65))
+                            .frame(width: 2, height: barHeight + 6)
+                            .offset(x: x, y: 2)
+                    }
                 }
 
                 if let paceFraction, paceFraction.isFinite {

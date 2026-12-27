@@ -121,7 +121,7 @@ struct MonthLedgerView: View {
                 .foregroundStyle(AppColor.inkPrimary)
 
             HStack(spacing: 8) {
-                Text("\(monthTransactions.count) captured")
+                Text(monthTransactions.count == 1 ? "1 Transaction Found" : "\(monthTransactions.count) Transactions Found")
                     .font(.footnote)
                     .foregroundStyle(AppColor.inkSecondary)
 

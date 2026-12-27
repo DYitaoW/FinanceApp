@@ -114,7 +114,7 @@ struct LedgerHistoryView: View {
                                             Text(entry.monthStart.formatted(.dateTime.month(.wide).year()))
                                                 .font(.appMerchant)
                                                 .foregroundStyle(AppColor.inkPrimary)
-                                            Text("\(entry.count) captured")
+                                            Text(entry.count == 1 ? "1 Transaction Found" : "\(entry.count) Transactions Found")
                                                 .font(.caption)
                                                 .foregroundStyle(AppColor.inkSecondary)
                                         }

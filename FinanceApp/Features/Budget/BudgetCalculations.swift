@@ -3,6 +3,380 @@ import Foundation
 /// Pure calendar pacing and spending math helpers for the Budget tab.
 nonisolated enum BudgetCalculations {
 
+    /// Represents a single budget cycle (either a calendar month or a payday period).
+    struct BudgetPeriod: Sendable, Equatable {
+        let start: Date
+        /// Exclusive upper bound (`date >= start && date < end`).
+        let end: Date
+        let label: String
+        let key: String
+        let isCurrent: Bool
+        let paceFraction: Double?
+        let daysRemaining: Int?
+    }
+
+    static func currentCalendarPeriod(
+        monthOffset: Int = 0,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> BudgetPeriod {
+        let currentStart = monthStart(for: now, calendar: calendar)
+        let clampedOffset = min(0, monthOffset)
+        let targetStart = calendar.date(byAdding: .month, value: clampedOffset, to: currentStart) ?? currentStart
+        let targetEnd = calendar.date(byAdding: .month, value: 1, to: targetStart) ?? targetStart.addingTimeInterval(86400 * 30)
+        let isCurrent = (clampedOffset == 0)
+        let sameYear = calendar.component(.year, from: targetStart) == calendar.component(.year, from: now)
+        let label = sameYear
+            ? targetStart.formatted(.dateTime.month(.wide))
+            : targetStart.formatted(.dateTime.month(.abbreviated).year())
+
+        let pace: Double?
+        let daysLeft: Int?
+        if isCurrent, let range = calendar.range(of: .day, in: .month, for: now) {
+            let day = calendar.component(.day, from: now)
+            let total = max(1, range.count)
+            pace = max(0, min(1, Double(day) / Double(total)))
+            daysLeft = max(1, total - day + 1)
+        } else {
+            pace = nil
+            daysLeft = nil
+        }
+
+        return BudgetPeriod(
+            start: targetStart,
+            end: targetEnd,
+            label: label,
+            key: monthKey(from: targetStart, calendar: calendar),
+            isCurrent: isCurrent,
+            paceFraction: pace,
+            daysRemaining: daysLeft
+        )
+    }
+
+    /// Returns all payday dates falling inside the given calendar month `period`.
+    static func paydayDates(
+        in period: BudgetPeriod,
+        frequency: PaydayFrequency,
+        anchorDate: Date,
+        calendar: Calendar = .current
+    ) -> [Date] {
+        let anchor = calendar.startOfDay(for: anchorDate)
+        var results: [Date] = []
+
+        switch frequency {
+        case .weekly, .biweekly:
+            let stepDays = (frequency == .weekly) ? 7 : 14
+            let diff = calendar.dateComponents([.day], from: anchor, to: period.start).day ?? 0
+            var index = Int(floor(Double(diff) / Double(stepDays)))
+            while true {
+                guard let candidate = calendar.date(byAdding: .day, value: index * stepDays, to: anchor) else { break }
+                if candidate >= period.end { break }
+                if candidate >= period.start {
+                    results.append(candidate)
+                }
+                index += 1
+            }
+
+        case .semimonthly:
+            let comps = calendar.dateComponents([.year, .month], from: period.start)
+            if let first = calendar.date(from: DateComponents(year: comps.year, month: comps.month, day: 1)),
+               first >= period.start && first < period.end {
+                results.append(first)
+            }
+            if let fifteenth = calendar.date(from: DateComponents(year: comps.year, month: comps.month, day: 15)),
+               fifteenth >= period.start && fifteenth < period.end {
+                results.append(fifteenth)
+            }
+
+        case .monthly:
+            let anchorDay = min(28, max(1, calendar.component(.day, from: anchor)))
+            let comps = calendar.dateComponents([.year, .month], from: period.start)
+            if let payday = calendar.date(from: DateComponents(year: comps.year, month: comps.month, day: anchorDay)),
+               payday >= period.start && payday < period.end {
+                results.append(payday)
+            }
+        }
+
+        return results.sorted()
+    }
+
+    /// Returns 0...1 marker positions along a monthly bar for paydays inside `period`
+    /// (excluding day 1 so a marker does not sit on the rounded left edge).
+    static func paydayFractions(
+        in period: BudgetPeriod,
+        frequency: PaydayFrequency,
+        anchorDate: Date,
+        calendar: Calendar = .current
+    ) -> [Double] {
+        guard let range = calendar.range(of: .day, in: .month, for: period.start) else { return [] }
+        let totalDays = max(1, range.count)
+        return paydayDates(in: period, frequency: frequency, anchorDate: anchorDate, calendar: calendar)
+            .compactMap { date -> Double? in
+                let day = calendar.component(.day, from: date)
+                guard day > 1 && day < totalDays else { return nil }
+                return max(0, min(1, Double(day) / Double(totalDays)))
+            }
+    }
+
+    /// Returns the next payday on or after `now` for quiet hero/settings guidance.
+    static func nextPayday(
+        onOrAfter now: Date = Date(),
+        frequency: PaydayFrequency,
+        anchorDate: Date,
+        calendar: Calendar = .current
+    ) -> Date {
+        let today = calendar.startOfDay(for: now)
+        let anchor = calendar.startOfDay(for: anchorDate)
+
+        switch frequency {
+        case .weekly, .biweekly:
+            let stepDays = (frequency == .weekly) ? 7 : 14
+            let diff = calendar.dateComponents([.day], from: anchor, to: today).day ?? 0
+            let index = Int(ceil(Double(diff) / Double(stepDays)))
+            return calendar.date(byAdding: .day, value: index * stepDays, to: anchor) ?? today
+
+        case .semimonthly:
+            let comps = calendar.dateComponents([.year, .month, .day], from: today)
+            let day = comps.day ?? 1
+            if day == 1 || day == 15 {
+                return today
+            } else if day < 15 {
+                return calendar.date(from: DateComponents(year: comps.year, month: comps.month, day: 15)) ?? today
+            } else if let nextMonth = calendar.date(byAdding: .month, value: 1, to: today) {
+                let nc = calendar.dateComponents([.year, .month], from: nextMonth)
+                return calendar.date(from: DateComponents(year: nc.year, month: nc.month, day: 1)) ?? nextMonth
+            }
+            return today
+
+        case .monthly:
+            let anchorDay = min(28, max(1, calendar.component(.day, from: anchor)))
+            let comps = calendar.dateComponents([.year, .month, .day], from: today)
+            if let thisMonth = calendar.date(from: DateComponents(year: comps.year, month: comps.month, day: anchorDay)),
+               thisMonth >= today {
+                return thisMonth
+            }
+            if let nextMonth = calendar.date(byAdding: .month, value: 1, to: today) {
+                let nc = calendar.dateComponents([.year, .month], from: nextMonth)
+                return calendar.date(from: DateComponents(year: nc.year, month: nc.month, day: anchorDay)) ?? nextMonth
+            }
+            return today
+        }
+    }
+
+    struct PaydaySnapshot: Sendable {
+        let cycle: BudgetPeriod
+        let budget: Decimal
+        let spent: Decimal
+        let remaining: Decimal
+        let perDayLeft: Decimal?
+        let isOver: Bool
+    }
+
+    /// Computes active payday cycle remaining budget, prorating from `monthlyCap` when no
+    /// explicit `customPaydayBudget` is set.
+    static func paydaySnapshot(
+        transactions: [Transaction],
+        monthlyCap: Decimal,
+        customPaydayBudget: Decimal?,
+        frequency: PaydayFrequency,
+        anchorDate: Date,
+        homeCurrency: String,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> PaydaySnapshot? {
+        let cycle = paydayPeriod(offset: 0, frequency: frequency, anchorDate: anchorDate, now: now, calendar: calendar)
+        let effectiveBudget: Decimal
+        if let customPaydayBudget, customPaydayBudget > 0 {
+            effectiveBudget = customPaydayBudget
+        } else if monthlyCap > 0, let monthRange = calendar.range(of: .day, in: .month, for: now) {
+            let cycleDays = max(1, calendar.dateComponents([.day], from: cycle.start, to: cycle.end).day ?? 14)
+            let monthDays = max(1, monthRange.count)
+            var raw = monthlyCap * Decimal(cycleDays) / Decimal(monthDays)
+            var rounded = Decimal()
+            NSDecimalRound(&rounded, &raw, 0, .plain)
+            effectiveBudget = rounded
+        } else {
+            return nil
+        }
+
+        let spent = spendingTotal(transactions: transactions, in: cycle, homeCurrency: homeCurrency)
+        let remaining = effectiveBudget - spent
+        let perDay = estimatedPerDayLeft(flexibleLeft: remaining, daysRemaining: cycle.daysRemaining)
+        return PaydaySnapshot(
+            cycle: cycle,
+            budget: effectiveBudget,
+            spent: spent,
+            remaining: remaining,
+            perDayLeft: perDay,
+            isOver: remaining < 0
+        )
+    }
+
+    static func paydayPeriod(
+        offset: Int = 0,
+        frequency: PaydayFrequency,
+        anchorDate: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> BudgetPeriod {
+        let today = calendar.startOfDay(for: now)
+        let anchor = calendar.startOfDay(for: anchorDate)
+        let clampedOffset = min(0, offset)
+
+        let baseStart: Date
+        let baseEnd: Date
+
+        switch frequency {
+        case .weekly, .biweekly:
+            let length = (frequency == .weekly) ? 7 : 14
+            let diffDays = calendar.dateComponents([.day], from: anchor, to: today).day ?? 0
+            let periodIndex = Int(floor(Double(diffDays) / Double(length))) + clampedOffset
+            baseStart = calendar.date(byAdding: .day, value: periodIndex * length, to: anchor) ?? today
+            baseEnd = calendar.date(byAdding: .day, value: length, to: baseStart) ?? baseStart.addingTimeInterval(Double(length) * 86400)
+
+        case .semimonthly:
+            // Standard 1st–14th and 15th–end-of-month cycles.
+            let comps = calendar.dateComponents([.year, .month, .day], from: today)
+            let isFirstHalf = (comps.day ?? 1) < 15
+            var curStart = calendar.date(from: DateComponents(year: comps.year, month: comps.month, day: isFirstHalf ? 1 : 15)) ?? today
+            if clampedOffset < 0 {
+                for _ in 0..<abs(clampedOffset) {
+                    let c = calendar.dateComponents([.year, .month, .day], from: curStart)
+                    if (c.day ?? 1) >= 15 {
+                        curStart = calendar.date(from: DateComponents(year: c.year, month: c.month, day: 1)) ?? curStart
+                    } else if let prevMonth = calendar.date(byAdding: .month, value: -1, to: curStart) {
+                        let pc = calendar.dateComponents([.year, .month], from: prevMonth)
+                        curStart = calendar.date(from: DateComponents(year: pc.year, month: pc.month, day: 15)) ?? prevMonth
+                    }
+                }
+            }
+            baseStart = curStart
+            let sc = calendar.dateComponents([.year, .month, .day], from: baseStart)
+            if (sc.day ?? 1) < 15 {
+                baseEnd = calendar.date(from: DateComponents(year: sc.year, month: sc.month, day: 15)) ?? baseStart.addingTimeInterval(14 * 86400)
+            } else if let nextMonth = calendar.date(byAdding: .month, value: 1, to: baseStart) {
+                let nc = calendar.dateComponents([.year, .month], from: nextMonth)
+                baseEnd = calendar.date(from: DateComponents(year: nc.year, month: nc.month, day: 1)) ?? nextMonth
+            } else {
+                baseEnd = baseStart.addingTimeInterval(16 * 86400)
+            }
+
+        case .monthly:
+            let anchorDay = min(28, max(1, calendar.component(.day, from: anchor)))
+            let todayComps = calendar.dateComponents([.year, .month, .day], from: today)
+            var currentStart = calendar.date(from: DateComponents(year: todayComps.year, month: todayComps.month, day: anchorDay)) ?? today
+            if currentStart > today, let prev = calendar.date(byAdding: .month, value: -1, to: currentStart) {
+                currentStart = prev
+            }
+            baseStart = calendar.date(byAdding: .month, value: clampedOffset, to: currentStart) ?? currentStart
+            baseEnd = calendar.date(byAdding: .month, value: 1, to: baseStart) ?? baseStart.addingTimeInterval(30 * 86400)
+        }
+
+        let displayEnd = calendar.date(byAdding: .day, value: -1, to: baseEnd) ?? baseStart
+        let startText = baseStart.formatted(.dateTime.month(.abbreviated).day())
+        let endText = displayEnd.formatted(.dateTime.month(.abbreviated).day())
+        let isCurrent = (clampedOffset == 0)
+
+        let totalDays = max(1, calendar.dateComponents([.day], from: baseStart, to: baseEnd).day ?? 1)
+        let pace: Double?
+        let daysLeft: Int?
+        if isCurrent {
+            let elapsed = max(1, min(totalDays, (calendar.dateComponents([.day], from: baseStart, to: today).day ?? 0) + 1))
+            pace = max(0, min(1, Double(elapsed) / Double(totalDays)))
+            daysLeft = max(1, totalDays - elapsed + 1)
+        } else {
+            pace = nil
+            daysLeft = nil
+        }
+
+        let key = "pay-\(monthKey(from: baseStart, calendar: calendar))-\(String(format: "%02d", calendar.component(.day, from: baseStart)))"
+        return BudgetPeriod(
+            start: baseStart,
+            end: baseEnd,
+            label: "\(startText) – \(endText)",
+            key: key,
+            isCurrent: isCurrent,
+            paceFraction: pace,
+            daysRemaining: daysLeft
+        )
+    }
+
+    struct SurplusCandidate: Sendable {
+        let id: UUID
+        let remainingTarget: Decimal
+        let sharePercent: Int
+    }
+
+    struct SurplusAllocation: Sendable {
+        let goalID: UUID
+        let amount: Decimal
+    }
+
+    /// Splits a positive month-end `surplus` across eligible savings goals using their
+    /// `sharePercent` (0–100). If total shares exceed 100%, scales down proportionally.
+    /// Each goal's allocation is capped at its `remainingTarget` so goals never overfill.
+    static func surplusAllocations(
+        surplus: Decimal,
+        candidates: [SurplusCandidate]
+    ) -> [SurplusAllocation] {
+        guard surplus > 0 else { return [] }
+        let eligible = candidates.filter { $0.sharePercent > 0 && $0.remainingTarget > 0 }
+        let totalShare = eligible.reduce(0) { $0 + $1.sharePercent }
+        guard totalShare > 0 else { return [] }
+
+        let denominator = Decimal(max(100, totalShare))
+        var results: [SurplusAllocation] = []
+        var allocatedSoFar = Decimal.zero
+
+        for candidate in eligible {
+            let maxLeft = surplus - allocatedSoFar
+            guard maxLeft > 0 else { break }
+            var raw = surplus * Decimal(candidate.sharePercent) / denominator
+            var rounded = Decimal()
+            NSDecimalRound(&rounded, &raw, 2, .plain)
+            let amount = min(rounded, min(candidate.remainingTarget, maxLeft))
+            guard amount > 0 else { continue }
+            results.append(SurplusAllocation(goalID: candidate.id, amount: amount))
+            allocatedSoFar += amount
+        }
+        return results
+    }
+
+    /// Returns the remaining unpaid portion of must-pay bills to reserve on the hero bar.
+    /// Combines the `Bills & Utilities` budget limit with upcoming scheduled recurring bills
+    /// without double-counting what has already been spent.
+    static func remainingBillsReserve(
+        billsSpent: Decimal,
+        billsBudget: Decimal,
+        upcomingRecurringBills: Decimal
+    ) -> Decimal {
+        let fromBudget = billsBudget > 0 ? max(.zero, billsBudget - billsSpent) : .zero
+        return max(fromBudget, max(.zero, upcomingRecurringBills))
+    }
+
+    static func estimatedPerDayLeft(flexibleLeft: Decimal, daysRemaining: Int?) -> Decimal? {
+        guard flexibleLeft > 0, let daysRemaining, daysRemaining > 0 else { return nil }
+        var raw = flexibleLeft / Decimal(daysRemaining)
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &raw, 0, .plain)
+        return rounded
+    }
+
+    static func spendingTotal(
+        transactions: [Transaction],
+        in period: BudgetPeriod,
+        homeCurrency: String,
+        categoryID: UUID? = nil
+    ) -> Decimal {
+        transactions.reduce(Decimal.zero) { partial, tx in
+            guard tx.isCountedInSpending else { return partial }
+            guard tx.occurredAt >= period.start && tx.occurredAt < period.end else { return partial }
+            if let categoryID, tx.category?.id != categoryID { return partial }
+            guard let amount = tx.signedSpendingAmount(in: homeCurrency) else { return partial }
+            return partial + amount
+        }
+    }
+
     /// Returns 0...1 elapsed fraction of the current month for the `Today` pacing tick.
     /// Returns `nil` for past or future months so the tick only appears on the active month.
     static func paceFraction(for monthDate: Date, now: Date = Date(), calendar: Calendar = .current) -> Double? {
@@ -80,17 +454,25 @@ nonisolated enum BudgetCalculations {
         }
     }
 
-    /// Returns whole-dollar rounded formatting for compact budget labels (e.g., "$410").
+    /// Returns compact locale-aware currency formatting (e.g., "$410" or "$410.50")
+    /// using Swift's internally cached `Decimal.FormatStyle.Currency`.
     static func compactCurrency(_ amount: Decimal, code: String) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencyCode = code
         var value = amount
         var rounded = Decimal()
         NSDecimalRound(&rounded, &value, 0, .plain)
         let isWhole = (amount == rounded)
-        formatter.maximumFractionDigits = isWhole ? 0 : 2
-        formatter.minimumFractionDigits = isWhole ? 0 : 2
-        return formatter.string(from: NSDecimalNumber(decimal: amount)) ?? "\(code) \(amount)"
+        if isWhole {
+            return amount.formatted(.currency(code: code).precision(.fractionLength(0)))
+        }
+        return amount.formatted(.currency(code: code).precision(.fractionLength(2)))
+    }
+
+    static func currencySymbol(for code: String) -> String {
+        let locale = Locale.current
+        if locale.currency?.identifier.uppercased() == code.uppercased(),
+           let symbol = locale.currencySymbol {
+            return symbol
+        }
+        return code.uppercased()
     }
 }

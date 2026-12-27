@@ -30,6 +30,29 @@ actor IngestionCoordinator {
             didChange = true
         }
 
+        // Migrate away from deprecated "Subscriptions" category on existing installs.
+        if let deprecated = categories.first(where: { $0.name == "Subscriptions" }) {
+            let fallback = categories.first(where: { $0.name == "Bills & Utilities" })
+                ?? categories.first(where: { $0.name == "Other" })
+
+            let transactions = try modelContext.fetch(FetchDescriptor<Transaction>())
+            for tx in transactions where tx.category?.id == deprecated.id {
+                tx.category = fallback
+            }
+            let aliases = try modelContext.fetch(FetchDescriptor<MerchantAlias>())
+            for alias in aliases where alias.defaultCategory?.id == deprecated.id {
+                alias.defaultCategory = fallback
+            }
+            let recurring = try modelContext.fetch(FetchDescriptor<RecurringExpense>())
+            for item in recurring where item.category?.id == deprecated.id {
+                item.category = fallback
+            }
+
+            categories.removeAll { $0.id == deprecated.id }
+            modelContext.delete(deprecated)
+            didChange = true
+        }
+
         // Seed default Unlimited BudgetRules (monthlyLimit == 0) for every spending category.
         let existingRules = try modelContext.fetch(FetchDescriptor<BudgetRule>())
         if !existingRules.contains(where: \.isOverallCap) {
@@ -42,6 +65,19 @@ actor IngestionCoordinator {
             guard category.name != "Income" && category.name != "Transfers & Payments" else { continue }
             guard !coveredCategoryIDs.contains(category.id) else { continue }
             modelContext.insert(BudgetRule(monthlyLimit: .zero, category: category))
+            didChange = true
+        }
+
+        // Unify any legacy Overall `upcomingBillsReserve` into the `Bills & Utilities` budget rule.
+        if let overall = existingRules.first(where: \.isOverallCap), overall.upcomingBillsReserve > 0 {
+            if let billsCat = categories.first(where: { $0.name == "Bills & Utilities" }),
+               let billsRule = existingRules.first(where: { $0.category?.id == billsCat.id }),
+               billsRule.monthlyLimit <= 0 {
+                billsRule.monthlyLimit = overall.upcomingBillsReserve
+                billsRule.updatedAt = Date()
+            }
+            overall.upcomingBillsReserve = .zero
+            overall.updatedAt = Date()
             didChange = true
         }
 
@@ -88,6 +124,122 @@ actor IngestionCoordinator {
             try modelContext.save()
         }
         return appliedCount
+    }
+
+    /// Allocates the previous completed month's leftover overall budget surplus into
+    /// SavingsGoals configured with `surplusSharePercent > 0`. Runs at most once per month.
+    func applyMonthEndSurplusIfNeeded(
+        now: Date = Date(),
+        homeCurrency: String = AppPreferences.defaultCurrencyCode
+    ) throws -> Int {
+        guard UserDefaults.standard.bool(forKey: AppPreferences.surplusAutoSaveEnabledKey) else {
+            return 0
+        }
+
+        let calendar = Calendar.current
+        let prevPeriod = BudgetCalculations.currentCalendarPeriod(monthOffset: -1, now: now, calendar: calendar)
+        let lastProcessed = UserDefaults.standard.string(forKey: AppPreferences.lastSurplusProcessedMonthKey)
+        guard lastProcessed != prevPeriod.key else { return 0 }
+
+        let rules = try modelContext.fetch(FetchDescriptor<BudgetRule>())
+        guard let overallCap = rules.first(where: \.isOverallCap)?.monthlyLimit, overallCap > 0 else {
+            return 0
+        }
+
+        let transactions = try modelContext.fetch(FetchDescriptor<Transaction>())
+        let hasActivity = transactions.contains {
+            $0.isCountedInSpending && $0.occurredAt >= prevPeriod.start && $0.occurredAt < prevPeriod.end
+        }
+        let isUnlocked = AppPreferences.unlockedMonthKeys().contains(prevPeriod.key)
+        guard hasActivity || isUnlocked else {
+            UserDefaults.standard.set(prevPeriod.key, forKey: AppPreferences.lastSurplusProcessedMonthKey)
+            return 0
+        }
+
+        let spent = BudgetCalculations.spendingTotal(
+            transactions: transactions,
+            in: prevPeriod,
+            homeCurrency: homeCurrency
+        )
+        let surplus = overallCap - spent
+        guard surplus > 0 else {
+            UserDefaults.standard.set(prevPeriod.key, forKey: AppPreferences.lastSurplusProcessedMonthKey)
+            return 0
+        }
+
+        let goals = try modelContext.fetch(FetchDescriptor<SavingsGoal>(sortBy: [SortDescriptor(\.sortOrder)]))
+        let candidates = goals.compactMap { goal -> BudgetCalculations.SurplusCandidate? in
+            guard !goal.isReached, goal.surplusSharePercent > 0 else { return nil }
+            let remaining = goal.targetAmount - goal.currentAmount
+            guard remaining > 0 else { return nil }
+            return BudgetCalculations.SurplusCandidate(
+                id: goal.id,
+                remainingTarget: remaining,
+                sharePercent: goal.surplusSharePercent
+            )
+        }
+
+        let allocations = BudgetCalculations.surplusAllocations(surplus: surplus, candidates: candidates)
+        let goalsByID = Dictionary(uniqueKeysWithValues: goals.map { ($0.id, $0) })
+        var appliedCount = 0
+
+        for allocation in allocations {
+            guard let goal = goalsByID[allocation.goalID] else { continue }
+            let contribution = SavingsContribution(
+                amount: allocation.amount,
+                date: now,
+                note: "Monthly surplus (\(prevPeriod.label))",
+                isAutoAllocation: true,
+                goal: goal
+            )
+            modelContext.insert(contribution)
+            goal.currentAmount += allocation.amount
+            goal.updatedAt = now
+            appliedCount += 1
+        }
+
+        UserDefaults.standard.set(prevPeriod.key, forKey: AppPreferences.lastSurplusProcessedMonthKey)
+        if appliedCount > 0 {
+            try modelContext.save()
+        }
+        return appliedCount
+    }
+
+    /// Materializes due RecurringExpense occurrences into confirmed Transactions up through today.
+    func applyDueRecurringExpensesIfNeeded(now: Date = Date()) throws -> Int {
+        let calendar = Calendar.current
+        let endOfToday = calendar.date(bySettingHour: 23, minute: 59, second: 59, of: now) ?? now
+        let expenses = try modelContext.fetch(FetchDescriptor<RecurringExpense>())
+        var generated = 0
+
+        for expense in expenses where expense.isActive && expense.amount > 0 {
+            var guardCount = 0
+            while expense.nextDueDate <= endOfToday && guardCount < 24 {
+                let tx = Transaction(
+                    amount: expense.amount,
+                    currencyCode: expense.currencyCode,
+                    direction: .purchase,
+                    occurredAt: expense.nextDueDate,
+                    rawMerchant: expense.name,
+                    cleanMerchant: expense.name,
+                    verificationState: .userConfirmed,
+                    confidenceScore: 1.0,
+                    note: "Recurring · \(expense.frequency.displayName)",
+                    hasVerifiedDate: true,
+                    category: expense.category
+                )
+                modelContext.insert(tx)
+                expense.nextDueDate = expense.frequency.nextDate(after: expense.nextDueDate, calendar: calendar)
+                expense.updatedAt = now
+                generated += 1
+                guardCount += 1
+            }
+        }
+
+        if generated > 0 {
+            try modelContext.save()
+        }
+        return generated
     }
 
     // MARK: - Main Ingestion Pipeline

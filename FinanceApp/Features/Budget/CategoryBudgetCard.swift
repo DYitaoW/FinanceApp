@@ -9,6 +9,9 @@ struct CategoryBudgetCard: View {
     let limit: Decimal
     let homeCurrency: String
     let paceFraction: Double?
+    var paydayFractions: [Double] = []
+    var showEditGlyph: Bool = false
+    var isEditing: Bool = false
 
     private var isUnlimited: Bool {
         limit <= 0
@@ -77,6 +80,10 @@ struct CategoryBudgetCard: View {
                         .padding(.vertical, 2)
                         .background(AppColor.budgetRedTint, in: Capsule())
                         .lineLimit(1)
+                } else if showEditGlyph {
+                    Image(systemName: "pencil")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(isEditing ? AppColor.sage : AppColor.inkTertiary)
                 }
             }
             .minimumScaleFactor(0.8)
@@ -84,6 +91,7 @@ struct CategoryBudgetCard: View {
             PacingBarView(
                 spentFraction: isUnlimited ? 0 : BudgetCalculations.ratio(spent, of: limit),
                 paceFraction: isUnlimited ? nil : paceFraction,
+                paydayFractions: isUnlimited ? [] : paydayFractions,
                 rawFraction: rawFraction,
                 useThresholds: !isUnlimited,
                 barHeight: 8
@@ -94,7 +102,7 @@ struct CategoryBudgetCard: View {
         .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
-                .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                .stroke(isEditing ? AppColor.sage.opacity(0.45) : AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
         )
     }
 }

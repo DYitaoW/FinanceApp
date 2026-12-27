@@ -44,7 +44,7 @@ struct SavingsGoalDetailSheet: View {
                 }
                 .padding(AppMetrics.screenMargin)
             }
-            .background(AppColor.canvas)
+            .background(AppColor.canvas.ignoresSafeArea())
             .onAppear {
                 autoEnabled = goal.autoAllocateAmount > 0
                 autoAmountText = goal.autoAllocateAmount > 0 ? NSDecimalNumber(decimal: goal.autoAllocateAmount).stringValue : "200"
@@ -73,6 +73,7 @@ struct SavingsGoalDetailSheet: View {
                 }
             }
         }
+        .presentationBackground(AppColor.canvas)
         .presentationDetents([.medium, .large])
     }
 
@@ -144,10 +145,7 @@ struct SavingsGoalDetailSheet: View {
                 .padding(.horizontal, 4)
 
             VStack(alignment: .leading, spacing: 14) {
-                Toggle("Monthly auto-allocate", isOn: $autoEnabled)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(AppColor.inkPrimary)
-                    .tint(AppColor.sage)
+                AppToggleRow(title: "Monthly auto-allocate", isOn: $autoEnabled)
 
                 if autoEnabled {
                     HStack(spacing: 12) {
@@ -155,6 +153,8 @@ struct SavingsGoalDetailSheet: View {
                             .keyboardType(.decimalPad)
                             .font(.body.weight(.medium))
                             .monospacedDigit()
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
                             .background(AppColor.inset, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
@@ -217,7 +217,7 @@ struct SavingsGoalDetailSheet: View {
                                         .monospacedDigit()
                                         .foregroundStyle(AppColor.inkPrimary)
 
-                                    Text(item.isAutoAllocation ? "Auto" : "Manual")
+                                    Text(badgeLabel(for: item))
                                         .font(.system(size: 10, weight: .medium))
                                         .foregroundStyle(item.isAutoAllocation ? AppColor.sage : AppColor.inkSecondary)
                                         .padding(.horizontal, 6)
@@ -273,10 +273,17 @@ struct SavingsGoalDetailSheet: View {
         try? modelContext.save()
     }
 
+    private func badgeLabel(for item: SavingsContribution) -> String {
+        if item.isAutoAllocation {
+            return (item.note?.hasPrefix("Monthly surplus") == true) ? "Surplus" : "Auto"
+        }
+        return "Manual"
+    }
+
     private func undoContribution(_ item: SavingsContribution) {
         let updated = goal.currentAmount - item.amount
         goal.currentAmount = updated > .zero ? updated : .zero
-        if item.isAutoAllocation {
+        if item.isAutoAllocation && item.note == "Monthly auto-allocation" {
             let itemMonthKey = BudgetCalculations.monthKey(from: item.date)
             if goal.lastAutoAllocatedMonthKey == itemMonthKey {
                 goal.lastAutoAllocatedMonthKey = nil
