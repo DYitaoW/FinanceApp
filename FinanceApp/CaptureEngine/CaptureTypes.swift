@@ -98,6 +98,8 @@ nonisolated enum AppPreferences {
     static let paydayAnchorDateKey = "app.preferences.paydayAnchorDate"
     static let paydayBudgetAmountKey = "app.preferences.paydayBudgetAmount"
     static let pinnedCategoryIDsKey = "app.preferences.pinnedCategoryIDs"
+    static let pacingEnabledKey = "app.preferences.pacingEnabled"
+    static let pacingModeKey = "app.preferences.pacingMode"
     static let surplusAutoSaveEnabledKey = "app.preferences.surplusAutoSaveEnabled"
     static let lastSurplusProcessedMonthKey = "app.preferences.lastSurplusProcessedMonth"
 

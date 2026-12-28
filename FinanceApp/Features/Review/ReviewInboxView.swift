@@ -1,6 +1,9 @@
 import Foundation
 import SwiftData
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct ReviewInboxView: View {
     @Environment(\.modelContext) private var modelContext
@@ -64,6 +67,18 @@ struct ReviewInboxView: View {
         .background(AppColor.canvas)
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") {
+                    #if canImport(UIKit)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    #endif
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(AppColor.sage)
+            }
+        }
     }
 
     private func lookupTransaction(id: UUID?) -> Transaction? {

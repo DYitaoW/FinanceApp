@@ -12,14 +12,36 @@ struct LedgerView: View {
     private var openReviews: [ReviewItem]
 
     @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
+    @State private var monthOffset: Int = 0
+    @State private var selectedFilter: TransactionFilter = .all
+    @State private var searchText: String = ""
+
+    private var activePeriod: BudgetCalculations.BudgetPeriod {
+        BudgetCalculations.currentCalendarPeriod(monthOffset: monthOffset)
+    }
 
     private var currentMonthTransactions: [Transaction] {
-        let calendar = Calendar.current
-        let now = Date()
-        return allTransactions.filter {
+        allTransactions.filter {
             $0.verificationState != .mergedArchive
                 && $0.verificationState != .discarded
-                && calendar.isDate($0.occurredAt, equalTo: now, toGranularity: .month)
+                && $0.occurredAt >= activePeriod.start
+                && $0.occurredAt < activePeriod.end
+        }
+    }
+
+    private var filteredTransactions: [Transaction] {
+        currentMonthTransactions.filter {
+            selectedFilter.matches($0, homeCurrency: homeCurrency, query: searchText)
+        }
+    }
+
+    private var spentToday: Decimal {
+        let calendar = Calendar.current
+        let now = Date()
+        return allTransactions.reduce(Decimal.zero) { partial, tx in
+            guard tx.isCountedInSpending, calendar.isDate(tx.occurredAt, inSameDayAs: now) else { return partial }
+            guard let amount = tx.signedSpendingAmount(in: homeCurrency) else { return partial }
+            return partial + amount
         }
     }
 
@@ -39,7 +61,7 @@ struct LedgerView: View {
 
     private var groupedByDay: [(day: Date, items: [Transaction])] {
         let calendar = Calendar.current
-        let dict = Dictionary(grouping: currentMonthTransactions) { calendar.startOfDay(for: $0.occurredAt) }
+        let dict = Dictionary(grouping: filteredTransactions) { calendar.startOfDay(for: $0.occurredAt) }
         return dict
             .sorted { $0.key > $1.key }
             .map { (day: $0.key, items: $0.value) }
@@ -56,16 +78,21 @@ struct LedgerView: View {
 
                 List {
                     summaryCard
-                        .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: openReviews.isEmpty ? 16 : 10, trailing: AppMetrics.screenMargin))
+                        .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 12, trailing: AppMetrics.screenMargin))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
 
                     if !openReviews.isEmpty {
                         reviewRow
-                            .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 16, trailing: AppMetrics.screenMargin))
+                            .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 12, trailing: AppMetrics.screenMargin))
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                     }
+
+                    TransactionFilterBar(selection: $selectedFilter, searchText: $searchText)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
 
                     if groupedByDay.isEmpty {
                         emptyState
@@ -121,7 +148,7 @@ struct LedgerView: View {
 
     private var header: some View {
         HStack {
-            Text(Date(), format: .dateTime.month(.wide))
+            Text("Transactions")
                 .font(.appScreenTitle)
                 .foregroundStyle(AppColor.inkPrimary)
 
@@ -148,10 +175,21 @@ struct LedgerView: View {
 
     private var summaryCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("SPENT")
-                .font(.appSectionHeader)
-                .tracking(0.8)
-                .foregroundStyle(AppColor.inkTertiary)
+            HStack(alignment: .center) {
+                InlineMonthSwitcher(
+                    label: activePeriod.label,
+                    canGoNext: !activePeriod.isCurrent,
+                    onPrevious: { monthOffset -= 1 },
+                    onNext: { monthOffset = min(0, monthOffset + 1) }
+                )
+
+                Spacer()
+
+                Text("SPENT")
+                    .font(.appSectionHeader)
+                    .tracking(0.8)
+                    .foregroundStyle(AppColor.inkTertiary)
+            }
 
             Text(formatCurrency(monthlySummary.total, code: homeCurrency))
                 .font(.appDisplay(40))
@@ -159,6 +197,17 @@ struct LedgerView: View {
                 .foregroundStyle(AppColor.inkPrimary)
 
             HStack(spacing: 10) {
+                if activePeriod.isCurrent {
+                    Text("Today: \(formatCurrency(spentToday, code: homeCurrency))")
+                        .font(.footnote.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(AppColor.inkPrimary)
+
+                    Text("·")
+                        .font(.footnote)
+                        .foregroundStyle(AppColor.inkTertiary)
+                }
+
                 Text(currentMonthTransactions.count == 1 ? "1 Transaction Found" : "\(currentMonthTransactions.count) Transactions Found")
                     .font(.footnote)
                     .foregroundStyle(AppColor.inkSecondary)
@@ -169,6 +218,8 @@ struct LedgerView: View {
                         .foregroundStyle(AppColor.inkTertiary)
                 }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -186,7 +237,7 @@ struct LedgerView: View {
         } label: {
             HStack(spacing: 10) {
                 Circle()
-                    .fill(AppColor.terracotta)
+                    .fill(AppColor.budgetOrange)
                     .frame(width: 8, height: 8)
                 Text("\(openReviews.count) need review")
                     .font(.appMerchant)
@@ -194,10 +245,10 @@ struct LedgerView: View {
                 Spacer()
                 Text("Review")
                     .font(.appPill)
-                    .foregroundStyle(AppColor.terracotta)
+                    .foregroundStyle(AppColor.budgetOrange)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(AppColor.terracottaTint, in: Capsule())
+                    .background(AppColor.budgetOrangeTint, in: Capsule())
             }
             .padding(.horizontal, AppMetrics.cardPadding)
             .padding(.vertical, 12)
@@ -205,7 +256,7 @@ struct LedgerView: View {
             .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
-                    .stroke(AppColor.terracotta.opacity(0.35), lineWidth: AppMetrics.hairlineWidth)
+                    .stroke(AppColor.budgetOrange.opacity(0.35), lineWidth: AppMetrics.hairlineWidth)
             )
         }
         .navigationLinkIndicatorVisibility(.hidden)

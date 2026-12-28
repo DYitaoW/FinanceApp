@@ -2,7 +2,8 @@ import Foundation
 import SwiftData
 import SwiftUI
 
-/// Shows previous months (linking to `MonthLedgerView`) and `RecentlyRemovedView`.
+/// Multi-year Transactions history powered by `MonthlyHistoryBuilder` (shared with Budget & Insights),
+/// plus `RecentlyRemovedView`.
 struct LedgerHistoryView: View {
     @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
 
@@ -13,30 +14,12 @@ struct LedgerHistoryView: View {
         allTransactions.filter { $0.verificationState == .discarded }.count
     }
 
-    private var previousMonths: [(monthStart: Date, total: Decimal, count: Int)] {
-        let calendar = Calendar.current
-        let now = Date()
-
-        let visible = allTransactions.filter {
-            $0.verificationState != .mergedArchive
-                && $0.verificationState != .discarded
-                && !calendar.isDate($0.occurredAt, equalTo: now, toGranularity: .month)
-        }
-
-        let grouped = Dictionary(grouping: visible) { tx -> Date in
-            let comps = calendar.dateComponents([.year, .month], from: tx.occurredAt)
-            return calendar.date(from: comps) ?? tx.occurredAt
-        }
-
-        return grouped
-            .sorted { $0.key > $1.key }
-            .map { monthStart, items in
-                let total = items
-                    .filter(\.isCountedInSpending)
-                    .compactMap { $0.signedSpendingAmount(in: homeCurrency) }
-                    .reduce(Decimal.zero, +)
-                return (monthStart: monthStart, total: total, count: items.count)
-            }
+    private var yearSections: [MonthlyHistoryBuilder.YearSection] {
+        MonthlyHistoryBuilder.yearSections(
+            transactions: allTransactions,
+            homeCurrency: homeCurrency,
+            includeCurrentMonth: true
+        )
     }
 
     var body: some View {
@@ -84,67 +67,91 @@ struct LedgerHistoryView: View {
                 }
                 .buttonStyle(.plain)
 
-                // Previous Months
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("PREVIOUS MONTHS")
-                        .font(.appSectionHeader)
-                        .tracking(0.8)
-                        .foregroundStyle(AppColor.inkTertiary)
-                        .padding(.horizontal, 4)
-
-                    if previousMonths.isEmpty {
-                        Text("No previous months")
-                            .font(.footnote)
-                            .foregroundStyle(AppColor.inkSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(AppMetrics.cardPadding)
-                            .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
-                                    .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
-                            )
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(previousMonths.enumerated()), id: \.element.monthStart) { idx, entry in
-                                NavigationLink {
-                                    MonthLedgerView(monthStart: entry.monthStart)
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(entry.monthStart.formatted(.dateTime.month(.wide).year()))
-                                                .font(.appMerchant)
-                                                .foregroundStyle(AppColor.inkPrimary)
-                                            Text(entry.count == 1 ? "1 Transaction Found" : "\(entry.count) Transactions Found")
-                                                .font(.caption)
-                                                .foregroundStyle(AppColor.inkSecondary)
-                                        }
-
-                                        Spacer()
-
-                                        Text(formatCurrency(entry.total, code: homeCurrency))
-                                            .font(.appMerchant)
-                                            .monospacedDigit()
-                                            .foregroundStyle(AppColor.inkPrimary)
-
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(AppColor.inkTertiary)
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 12)
-                                }
-                                .buttonStyle(.plain)
-
-                                if idx < previousMonths.count - 1 {
-                                    Divider().overlay(AppColor.hairline)
-                                }
-                            }
-                        }
+                if yearSections.isEmpty {
+                    Text("No history yet")
+                        .font(.footnote)
+                        .foregroundStyle(AppColor.inkSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(AppMetrics.cardPadding)
                         .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
                                 .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
                         )
+                } else {
+                    ForEach(yearSections) { section in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(String(section.year))
+                                    .font(.appSectionHeader)
+                                    .tracking(0.8)
+                                    .foregroundStyle(AppColor.inkTertiary)
+
+                                Spacer()
+
+                                Text("\(BudgetCalculations.compactCurrency(section.totalSpent, code: homeCurrency)) · \(section.months.count) mo")
+                                    .font(.caption.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(AppColor.inkSecondary)
+                            }
+                            .padding(.horizontal, 4)
+
+                            VStack(spacing: 0) {
+                                ForEach(Array(section.months.enumerated()), id: \.element.id) { idx, entry in
+                                    NavigationLink {
+                                        MonthLedgerView(monthStart: entry.monthStart)
+                                    } label: {
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                HStack(spacing: 6) {
+                                                    Text(entry.monthStart.formatted(.dateTime.month(.wide)))
+                                                        .font(.appMerchant)
+                                                        .foregroundStyle(AppColor.inkPrimary)
+
+                                                    if entry.isCurrentMonth {
+                                                        Text("Current")
+                                                            .font(.system(size: 10, weight: .medium))
+                                                            .foregroundStyle(AppColor.sage)
+                                                            .padding(.horizontal, 6)
+                                                            .padding(.vertical, 2)
+                                                            .background(AppColor.sageTint, in: Capsule())
+                                                    }
+                                                }
+
+                                                Text(entry.transactionCount == 1 ? "1 Transaction Found" : "\(entry.transactionCount) Transactions Found")
+                                                    .font(.caption)
+                                                    .foregroundStyle(AppColor.inkSecondary)
+                                            }
+
+                                            Spacer()
+
+                                            Text(BudgetCalculations.compactCurrency(entry.totalSpent, code: homeCurrency))
+                                                .font(.appMerchant)
+                                                .monospacedDigit()
+                                                .foregroundStyle(AppColor.inkPrimary)
+
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(AppColor.inkTertiary)
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 12)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if idx < section.months.count - 1 {
+                                        Divider()
+                                            .overlay(AppColor.hairline)
+                                            .padding(.leading, 14)
+                                    }
+                                }
+                            }
+                            .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                                    .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                            )
+                        }
                     }
                 }
             }

@@ -33,6 +33,8 @@ struct CategoryBudgetsView: View {
     let period: BudgetCalculations.BudgetPeriod
     let homeCurrency: String
 
+    @AppStorage(AppPreferences.pacingEnabledKey) private var pacingEnabled: Bool = true
+    @AppStorage(AppPreferences.pacingModeKey) private var pacingModeRaw: String = PacingMode.linear.rawValue
     @AppStorage(AppPreferences.paydayEnabledKey) private var paydayEnabled: Bool = false
     @AppStorage(AppPreferences.paydayFrequencyKey) private var paydayFrequencyRaw: String = PaydayFrequency.biweekly.rawValue
     @AppStorage(AppPreferences.paydayAnchorDateKey) private var paydayAnchorTimestamp: Double = Date().timeIntervalSince1970
@@ -117,6 +119,17 @@ struct CategoryBudgetsView: View {
         )
     }
 
+    private var spentToday: Decimal {
+        guard period.isCurrent else { return .zero }
+        let calendar = Calendar.current
+        let now = Date()
+        return allTransactions.reduce(Decimal.zero) { partial, tx in
+            guard tx.isCountedInSpending, calendar.isDate(tx.occurredAt, inSameDayAs: now) else { return partial }
+            guard let amount = tx.signedSpendingAmount(in: homeCurrency) else { return partial }
+            return partial + amount
+        }
+    }
+
     private var upcomingBillsTotal: Decimal {
         let billsSpent: Decimal
         if let billsID = billsRule?.category?.id {
@@ -125,23 +138,18 @@ struct CategoryBudgetsView: View {
             billsSpent = .zero
         }
         let billsBudget = billsRule?.monthlyLimit ?? .zero
-        let now = Date()
-        let recurringUpcoming: Decimal = period.isCurrent
-            ? recurringExpenses
-                .filter {
-                    $0.isActive
-                        && $0.currencyCode.uppercased() == homeCurrency.uppercased()
-                        && $0.nextDueDate >= period.start
-                        && $0.nextDueDate < period.end
-                        && $0.nextDueDate > now
-                }
-                .reduce(Decimal.zero) { $0 + $1.amount }
-            : .zero
+        let recurringSplit = BudgetCalculations.upcomingRecurringSplit(
+            expenses: recurringExpenses,
+            in: period,
+            homeCurrency: homeCurrency,
+            billsCategoryID: billsRule?.category?.id
+        )
 
         return BudgetCalculations.remainingBillsReserve(
             billsSpent: billsSpent,
             billsBudget: billsBudget,
-            upcomingRecurringBills: recurringUpcoming
+            upcomingRecurringBills: recurringSplit.billsUpcoming,
+            upcomingOtherRecurring: recurringSplit.otherUpcoming
         )
     }
 
@@ -153,8 +161,35 @@ struct CategoryBudgetsView: View {
         )
     }
 
+    private var activePacingMode: PacingMode {
+        if let explicit = PacingMode(rawValue: pacingModeRaw) {
+            if paydayEnabled && UserDefaults.standard.string(forKey: AppPreferences.pacingModeKey) == nil {
+                return .payday
+            }
+            return explicit
+        }
+        return paydayEnabled ? .payday : .linear
+    }
+
+    private var isPaydayModeActive: Bool {
+        pacingEnabled && activePacingMode == .payday
+    }
+
+    private var paceResult: BudgetCalculations.PaceResult {
+        let billsSpent: Decimal = billsRule?.category.map { spentByCategoryID[$0.id] ?? .zero } ?? .zero
+        return BudgetCalculations.paceResult(
+            enabled: pacingEnabled,
+            mode: activePacingMode,
+            period: period,
+            transactions: allTransactions,
+            cap: overallRule?.monthlyLimit ?? .zero,
+            billsTotal: billsSpent + upcomingBillsTotal,
+            homeCurrency: homeCurrency
+        )
+    }
+
     private var paydayMarkers: [Double] {
-        guard paydayEnabled else { return [] }
+        guard isPaydayModeActive else { return [] }
         let freq = PaydayFrequency(rawValue: paydayFrequencyRaw) ?? .biweekly
         return BudgetCalculations.paydayFractions(
             in: period,
@@ -164,7 +199,7 @@ struct CategoryBudgetsView: View {
     }
 
     private var nextPaydayDate: Date? {
-        guard paydayEnabled, period.isCurrent else { return nil }
+        guard isPaydayModeActive, period.isCurrent else { return nil }
         let freq = PaydayFrequency(rawValue: paydayFrequencyRaw) ?? .biweekly
         return BudgetCalculations.nextPayday(
             frequency: freq,
@@ -173,7 +208,7 @@ struct CategoryBudgetsView: View {
     }
 
     private var paydaySnapshot: BudgetCalculations.PaydaySnapshot? {
-        guard paydayEnabled, period.isCurrent else { return nil }
+        guard isPaydayModeActive, period.isCurrent else { return nil }
         let freq = PaydayFrequency(rawValue: paydayFrequencyRaw) ?? .biweekly
         let custom = DecimalParser.parseExactDecimal(paydayBudgetRaw)
         return BudgetCalculations.paydaySnapshot(
@@ -215,12 +250,13 @@ struct CategoryBudgetsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     BudgetHeroCard(
                         spent: totalSpent,
+                        todaySpent: spentToday,
                         upcomingBills: upcomingBillsTotal,
                         cap: overallRule?.monthlyLimit ?? .zero,
                         homeCurrency: homeCurrency,
-                        paceFraction: period.paceFraction,
+                        paceFraction: paceResult.fraction,
+                        paceLabel: paceResult.label,
                         paydayFractions: paydayMarkers,
-                        nextPayday: nextPaydayDate,
                         isCurrentMonth: period.isCurrent,
                         perDayLeft: paydaySnapshot?.perDayLeft ?? perDayLeft,
                         headlineOverride: heroHeadlineOverride,
@@ -303,8 +339,8 @@ struct CategoryBudgetsView: View {
                                             spent: spent,
                                             limit: rule.monthlyLimit,
                                             homeCurrency: homeCurrency,
-                                            paceFraction: period.paceFraction,
-                                            paydayFractions: paydayMarkers,
+                                            paceFraction: rule.showPacingTick ? paceResult.fraction : nil,
+                                            paydayFractions: rule.showPacingTick ? paydayMarkers : [],
                                             showEditGlyph: false,
                                             isEditing: isEditing
                                         )
@@ -372,7 +408,7 @@ struct CategoryBudgetsView: View {
                 spent: spent,
                 recentTransactions: recentTransactions(for: catID),
                 homeCurrency: homeCurrency,
-                paceFraction: period.paceFraction
+                paceFraction: paceResult.fraction
             )
         }
     }

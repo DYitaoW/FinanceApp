@@ -1,7 +1,7 @@
 # Settings Page — Guide & Planned Organization
 
-> **Status:** Renamed from `Sources` to `Settings` — currently hosts live capture sources, Currency/FX, Shortcuts deep link, Test Capture, and Filtered Out log.  
-> **Tab Position:** 5th tab (`Ledger` · `Review` · `Budget` · `Insights` · **`Settings`**)  
+> **Status:** Redesigned grouped Settings hub with submenus: `CaptureSetupView`, `MerchantRulesView`, `DataBackupView` (local JSON backup/restore + CSV export, no iCloud yet), and `DeveloperToolsView`.  
+> **Tab Position:** 4th tab (`Transactions` · `Budget` · `Insights` · **`Settings`**)  
 > **Goal:** One calm, uncluttered home for **capture sources, setup, preferences, privacy, and data ownership**.
 
 ---

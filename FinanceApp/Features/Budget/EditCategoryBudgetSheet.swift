@@ -17,6 +17,7 @@ struct EditCategoryBudgetSheet: View {
     @State private var limitText: String = ""
     @State private var isUnlimited: Bool = true
     @State private var rollover: Bool = false
+    @State private var showPacingTick: Bool = true
     @FocusState private var isLimitFocused: Bool
 
     private var rawFraction: Double {
@@ -38,7 +39,7 @@ struct EditCategoryBudgetSheet: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                     if rule.category?.name == "Bills & Utilities" {
-                        Text("Reserve")
+                        Text("Estimate")
                             .font(.appPill)
                             .foregroundStyle(AppColor.inkSecondary)
                             .padding(.horizontal, 8)
@@ -93,10 +94,10 @@ struct EditCategoryBudgetSheet: View {
 
                             PacingBarView(
                                 spentFraction: isUnlimited ? 0 : BudgetCalculations.ratio(spent, of: limit),
-                                paceFraction: isUnlimited ? nil : paceFraction,
+                                paceFraction: (isUnlimited || !showPacingTick) ? nil : paceFraction,
                                 rawFraction: rawFraction,
                                 useThresholds: !isUnlimited,
-                                showTodayLabel: !isUnlimited && paceFraction != nil,
+                                showTodayLabel: !isUnlimited && showPacingTick && paceFraction != nil,
                                 barHeight: 10
                             )
                         }
@@ -168,6 +169,8 @@ struct EditCategoryBudgetSheet: View {
 
                         AppToggleRow(title: "Rollover unused", isOn: $rollover)
 
+                        AppToggleRow(title: "Pacing tick", isOn: $showPacingTick)
+
                         if !recentTransactions.isEmpty {
                             Divider()
                                 .overlay(AppColor.hairline)
@@ -208,6 +211,7 @@ struct EditCategoryBudgetSheet: View {
                         let finalLimit = isUnlimited ? .zero : (DecimalParser.parseExactDecimal(limitText) ?? limit)
                         rule.monthlyLimit = max(.zero, finalLimit)
                         rule.rolloverEnabled = rollover
+                        rule.showPacingTick = showPacingTick
                         rule.updatedAt = Date()
                         try? modelContext.save()
                         dismiss()
@@ -231,6 +235,7 @@ struct EditCategoryBudgetSheet: View {
                 setLimit(rule.monthlyLimit)
                 isUnlimited = rule.monthlyLimit <= 0
                 rollover = rule.rolloverEnabled
+                showPacingTick = rule.showPacingTick
             }
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {

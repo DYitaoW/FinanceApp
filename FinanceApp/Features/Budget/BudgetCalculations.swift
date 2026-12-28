@@ -53,6 +53,114 @@ nonisolated enum BudgetCalculations {
         )
     }
 
+    struct PaceResult: Sendable {
+        let fraction: Double?
+        let label: String
+        let note: String?
+    }
+
+    /// Computes the pacing tick position, label, and optional quiet hero caption for the selected `PacingMode`.
+    static func paceResult(
+        enabled: Bool,
+        mode: PacingMode,
+        period: BudgetPeriod,
+        transactions: [Transaction],
+        cap: Decimal,
+        billsTotal: Decimal,
+        homeCurrency: String,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> PaceResult {
+        guard enabled, period.isCurrent, let range = calendar.range(of: .day, in: .month, for: now) else {
+            return PaceResult(fraction: nil, label: mode.tickLabel, note: nil)
+        }
+        let todayDay = calendar.component(.day, from: now)
+        let totalDays = max(1, range.count)
+        let linear = max(0, min(1, Double(todayDay) / Double(totalDays)))
+
+        switch mode {
+        case .linear, .payday:
+            return PaceResult(fraction: linear, label: mode.tickLabel, note: nil)
+
+        case .weekendWeighted:
+            let monthStartDate = monthStart(for: now, calendar: calendar)
+            var totalWeight = 0.0
+            var elapsedWeight = 0.0
+            for d in 1...totalDays {
+                guard let date = calendar.date(byAdding: .day, value: d - 1, to: monthStartDate) else { continue }
+                let weekday = calendar.component(.weekday, from: date)
+                // Fri (6), Sat (7), Sun (1) weighted 1.4x vs. Mon–Thu 1.0x.
+                let weight = (weekday == 1 || weekday == 6 || weekday == 7) ? 1.4 : 1.0
+                totalWeight += weight
+                if d <= todayDay { elapsedWeight += weight }
+            }
+            let frac = totalWeight > 0 ? max(0, min(1, elapsedWeight / totalWeight)) : linear
+            return PaceResult(fraction: frac, label: mode.tickLabel, note: "Weekend-weighted pace")
+
+        case .frontLoaded:
+            guard cap > 0, billsTotal > 0 else {
+                return PaceResult(fraction: linear, label: mode.tickLabel, note: nil)
+            }
+            let billsShare = min(1.0, max(0.0, NSDecimalNumber(decimal: billsTotal / cap).doubleValue))
+            let flexShare = max(0.0, 1.0 - billsShare)
+            let frac = max(0, min(1, billsShare + flexShare * linear))
+            return PaceResult(fraction: frac, label: mode.tickLabel, note: "Bills-first target")
+
+        case .previousMonth:
+            let prev = currentCalendarPeriod(monthOffset: -1, now: now, calendar: calendar)
+            let prevSpentAll = spendingTotal(transactions: transactions, in: prev, homeCurrency: homeCurrency)
+            guard prevSpentAll > 0 else {
+                return PaceResult(fraction: linear, label: "Today", note: "No last month data · linear")
+            }
+            let prevRangeDays = calendar.range(of: .day, in: .month, for: prev.start)?.count ?? 30
+            let cutoffDay = min(todayDay, prevRangeDays)
+            let cutoffDate = calendar.date(byAdding: .day, value: cutoffDay, to: prev.start) ?? prev.end
+            let prevToDate = transactions.reduce(Decimal.zero) { partial, tx in
+                guard tx.isCountedInSpending, tx.occurredAt >= prev.start && tx.occurredAt < cutoffDate else { return partial }
+                guard let amt = tx.signedSpendingAmount(in: homeCurrency) else { return partial }
+                return partial + amt
+            }
+            let denom = cap > 0 ? cap : prevSpentAll
+            let frac = max(0, min(1, NSDecimalNumber(decimal: prevToDate / denom).doubleValue))
+            return PaceResult(
+                fraction: frac,
+                label: mode.tickLabel,
+                note: "Last month: \(compactCurrency(prevToDate, code: homeCurrency)) by day \(cutoffDay)"
+            )
+
+        case .historical:
+            var fractions: [Double] = []
+            var toDateAmounts: [Decimal] = []
+            for offset in -6 ... -1 {
+                let p = currentCalendarPeriod(monthOffset: offset, now: now, calendar: calendar)
+                let total = spendingTotal(transactions: transactions, in: p, homeCurrency: homeCurrency)
+                guard total > 0 else { continue }
+                let pDays = calendar.range(of: .day, in: .month, for: p.start)?.count ?? 30
+                let cutoffDay = min(todayDay, pDays)
+                let cutoffDate = calendar.date(byAdding: .day, value: cutoffDay, to: p.start) ?? p.end
+                let toDate = transactions.reduce(Decimal.zero) { partial, tx in
+                    guard tx.isCountedInSpending, tx.occurredAt >= p.start && tx.occurredAt < cutoffDate else { return partial }
+                    guard let amt = tx.signedSpendingAmount(in: homeCurrency) else { return partial }
+                    return partial + amt
+                }
+                fractions.append(max(0, min(1, NSDecimalNumber(decimal: toDate / total).doubleValue)))
+                toDateAmounts.append(toDate)
+            }
+            guard !fractions.isEmpty else {
+                return PaceResult(fraction: linear, label: "Today", note: "No history yet · linear")
+            }
+            let avgFrac = fractions.reduce(0, +) / Double(fractions.count)
+            var avgAmount = toDateAmounts.reduce(Decimal.zero, +) / Decimal(toDateAmounts.count)
+            var rounded = Decimal()
+            NSDecimalRound(&rounded, &avgAmount, 0, .plain)
+            return PaceResult(
+                fraction: max(0, min(1, avgFrac)),
+                label: mode.tickLabel,
+                note: "Avg by day \(todayDay): \(compactCurrency(rounded, code: homeCurrency)) (\(fractions.count) mo)"
+            )
+        }
+    }
+
     /// Returns all payday dates falling inside the given calendar month `period`.
     static func paydayDates(
         in period: BudgetPeriod,
@@ -342,16 +450,56 @@ nonisolated enum BudgetCalculations {
         return results
     }
 
-    /// Returns the remaining unpaid portion of must-pay bills to reserve on the hero bar.
-    /// Combines the `Bills & Utilities` budget limit with upcoming scheduled recurring bills
-    /// without double-counting what has already been spent.
+    /// Totals every remaining active recurring occurrence falling inside `period` (after `now`),
+    /// separating `Bills & Utilities` recurring payments from other categories so nothing is
+    /// double-counted against the Bills & Utilities estimate while still factoring all recurring
+    /// costs into the committed estimate & pacing bar.
+    static func upcomingRecurringSplit(
+        expenses: [RecurringExpense],
+        in period: BudgetPeriod,
+        homeCurrency: String,
+        billsCategoryID: UUID?,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> (billsUpcoming: Decimal, otherUpcoming: Decimal) {
+        guard period.isCurrent else { return (.zero, .zero) }
+        var billsTotal = Decimal.zero
+        var otherTotal = Decimal.zero
+        let targetCurrency = homeCurrency.uppercased()
+
+        for expense in expenses where expense.isActive && expense.amount > 0 {
+            guard expense.currencyCode.uppercased() == targetCurrency else { continue }
+            var due = expense.nextDueDate
+            var guardCount = 0
+            while due < period.end && guardCount < 12 {
+                if due >= period.start && due > now {
+                    if let billsCategoryID, expense.category?.id == billsCategoryID {
+                        billsTotal += expense.amount
+                    } else {
+                        otherTotal += expense.amount
+                    }
+                }
+                let next = expense.frequency.nextDate(after: due, calendar: calendar)
+                if next <= due { break }
+                due = next
+                guardCount += 1
+            }
+        }
+        return (billsTotal, otherTotal)
+    }
+
+    /// Returns the remaining unpaid portion of must-pay bills and recurring expenses for the hero bar.
+    /// Avoids double-counting `Bills & Utilities` recurring charges already covered by `billsBudget`,
+    /// while adding recurring charges from other categories directly into the committed estimate.
     static func remainingBillsReserve(
         billsSpent: Decimal,
         billsBudget: Decimal,
-        upcomingRecurringBills: Decimal
+        upcomingRecurringBills: Decimal,
+        upcomingOtherRecurring: Decimal = .zero
     ) -> Decimal {
         let fromBudget = billsBudget > 0 ? max(.zero, billsBudget - billsSpent) : .zero
-        return max(fromBudget, max(.zero, upcomingRecurringBills))
+        let billsPart = max(fromBudget, max(.zero, upcomingRecurringBills))
+        return billsPart + max(.zero, upcomingOtherRecurring)
     }
 
     static func estimatedPerDayLeft(flexibleLeft: Decimal, daysRemaining: Int?) -> Decimal? {

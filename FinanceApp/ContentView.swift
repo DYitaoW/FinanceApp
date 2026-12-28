@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-/// 5-tab bottom bar shell: Transactions · Assistant · Budget · Insights · Settings.
+/// 4-tab bottom bar shell: Home · Insights · Transactions · Settings.
 struct ContentView: View {
     @Query(
         filter: #Predicate<ReviewItem> { $0.statusRaw == "open" }
@@ -10,21 +10,17 @@ struct ContentView: View {
 
     var body: some View {
         TabView {
-            Tab("Transactions", systemImage: "list.bullet.rectangle") {
-                LedgerView()
+            Tab("Home", systemImage: "house") {
+                BudgetView()
             }
             .badge(openReviews.count)
 
-            Tab("Assistant", systemImage: "sparkles") {
-                AssistantView()
-            }
-
-            Tab("Budget", systemImage: "target") {
-                BudgetView()
-            }
-
             Tab("Insights", systemImage: "chart.line.uptrend.xyaxis") {
                 InsightsView()
+            }
+
+            Tab("Transactions", systemImage: "list.bullet.rectangle") {
+                LedgerView()
             }
 
             Tab("Settings", systemImage: "gearshape") {

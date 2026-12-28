@@ -9,6 +9,7 @@ final class BudgetRule {
     var monthlyLimit: Decimal = Decimal.zero
     var upcomingBillsReserve: Decimal = Decimal.zero
     var rolloverEnabled: Bool = false
+    var showPacingTick: Bool = true
     var isOverallCap: Bool = false
     var updatedAt: Date = Date()
 
@@ -19,6 +20,7 @@ final class BudgetRule {
         monthlyLimit: Decimal,
         upcomingBillsReserve: Decimal = Decimal.zero,
         rolloverEnabled: Bool = false,
+        showPacingTick: Bool = true,
         isOverallCap: Bool = false,
         category: Category? = nil
     ) {
@@ -26,6 +28,7 @@ final class BudgetRule {
         self.monthlyLimit = monthlyLimit
         self.upcomingBillsReserve = upcomingBillsReserve
         self.rolloverEnabled = rolloverEnabled
+        self.showPacingTick = showPacingTick
         self.isOverallCap = isOverallCap
         self.category = category
         self.updatedAt = Date()

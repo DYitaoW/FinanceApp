@@ -46,21 +46,21 @@ struct TransactionDetailView: View {
             HStack(spacing: 8) {
                 Text(transaction.verificationState.displayName)
                     .font(.appPill)
-                    .foregroundStyle(transaction.verificationState == .needsReview ? AppColor.terracotta : AppColor.sage)
+                    .foregroundStyle(transaction.verificationState == .needsReview ? AppColor.budgetOrange : AppColor.sage)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(
-                        transaction.verificationState == .needsReview ? AppColor.terracottaTint : AppColor.sageTint,
+                        transaction.verificationState == .needsReview ? AppColor.budgetOrangeTint : AppColor.sageTint,
                         in: Capsule()
                     )
 
                 if transaction.isCategoryAISuggested {
                     Label("AI · Review", systemImage: "sparkles")
                         .font(.appPill)
-                        .foregroundStyle(AppColor.terracotta)
+                        .foregroundStyle(AppColor.budgetOrange)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(AppColor.terracottaTint, in: Capsule())
+                        .background(AppColor.budgetOrangeTint, in: Capsule())
                 }
 
                 if transaction.isExcludedFromTotals {

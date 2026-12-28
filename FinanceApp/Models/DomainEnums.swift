@@ -133,6 +133,47 @@ nonisolated enum ReviewStatus: String, Codable, CaseIterable, Sendable {
     case dismissed
 }
 
+/// Controls what the pacing tick marker and pace guidance represent on Budget bars.
+nonisolated enum PacingMode: String, Codable, CaseIterable, Sendable {
+    case linear
+    case payday
+    case historical
+    case previousMonth
+    case frontLoaded
+    case weekendWeighted
+
+    var displayName: String {
+        switch self {
+        case .linear: "Linear Daily"
+        case .payday: "Payday"
+        case .historical: "Historical Avg"
+        case .previousMonth: "Last Month"
+        case .frontLoaded: "Bills First"
+        case .weekendWeighted: "Weekend Weighted"
+        }
+    }
+
+    var tickLabel: String {
+        switch self {
+        case .linear, .payday, .weekendWeighted: "Today"
+        case .historical: "Avg"
+        case .previousMonth: "Last mo"
+        case .frontLoaded: "Target"
+        }
+    }
+
+    var shortHint: String {
+        switch self {
+        case .linear: "Even daily spend across the month."
+        case .payday: "Tracks your active paycheck cycle."
+        case .historical: "Matches your avg spend by today."
+        case .previousMonth: "Compares to last month by today."
+        case .frontLoaded: "Accounts for bills up front."
+        case .weekendWeighted: "Allows 40% more on Fri–Sun."
+        }
+    }
+}
+
 /// Paycheck cycle cadence used for optional payday-based budget pacing.
 nonisolated enum PaydayFrequency: String, Codable, CaseIterable, Sendable {
     case weekly

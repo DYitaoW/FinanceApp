@@ -12,6 +12,8 @@ struct BudgetSettingsSheet: View {
     @Environment(\.modelContext) private var modelContext
 
     @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
+    @AppStorage(AppPreferences.pacingEnabledKey) private var pacingEnabled: Bool = true
+    @AppStorage(AppPreferences.pacingModeKey) private var pacingModeRaw: String = PacingMode.linear.rawValue
     @AppStorage(AppPreferences.paydayEnabledKey) private var paydayEnabled: Bool = false
     @AppStorage(AppPreferences.paydayFrequencyKey) private var paydayFrequencyRaw: String = PaydayFrequency.biweekly.rawValue
     @AppStorage(AppPreferences.paydayAnchorDateKey) private var paydayAnchorTimestamp: Double = Date().timeIntervalSince1970
@@ -44,6 +46,10 @@ struct BudgetSettingsSheet: View {
         PaydayFrequency(rawValue: paydayFrequencyRaw) ?? .biweekly
     }
 
+    private var selectedMode: PacingMode {
+        PacingMode(rawValue: pacingModeRaw) ?? .linear
+    }
+
     private var anchorDateBinding: Binding<Date> {
         Binding(
             get: { Date(timeIntervalSince1970: paydayAnchorTimestamp) },
@@ -52,29 +58,33 @@ struct BudgetSettingsSheet: View {
     }
 
     private var sheetHeight: CGFloat {
-        if !paydayEnabled { return 478 }
-        return frequency == .semimonthly ? 572 : 618
+        if !pacingEnabled { return 486 }
+        if selectedMode == .payday {
+            return frequency == .semimonthly ? 656 : 702
+        }
+        return 566
     }
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("Budget Settings")
-                        .font(.appScreenTitle)
-                        .foregroundStyle(AppColor.inkPrimary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack {
+                        Text("Budget Settings")
+                            .font(.appScreenTitle)
+                            .foregroundStyle(AppColor.inkPrimary)
 
-                    Spacer()
+                        Spacer()
 
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(AppColor.inkSecondary)
-                            .frame(width: 32, height: 32)
-                            .background(AppColor.inset, in: Circle())
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(AppColor.inkSecondary)
+                                .frame(width: 32, height: 32)
+                                .background(AppColor.inset, in: Circle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                }
 
                 // Overall Cap Card
                 VStack(alignment: .leading, spacing: 8) {
@@ -151,20 +161,20 @@ struct BudgetSettingsSheet: View {
                         .padding(.horizontal, 4)
 
                     VStack(spacing: 0) {
-                        AppToggleRow(title: "Payday pacing", isOn: $paydayEnabled)
+                        AppToggleRow(title: "Pacing marker", isOn: $pacingEnabled)
                             .padding(.horizontal, 14)
                             .frame(minHeight: 46)
 
-                        if paydayEnabled {
+                        if pacingEnabled {
                             Divider().overlay(AppColor.hairline)
 
                             HStack {
-                                Text("Frequency")
+                                Text("Mode")
                                     .font(.footnote)
                                     .foregroundStyle(AppColor.inkSecondary)
                                 Spacer()
-                                Picker("Frequency", selection: $paydayFrequencyRaw) {
-                                    ForEach(PaydayFrequency.allCases, id: \.self) { option in
+                                Picker("Mode", selection: $pacingModeRaw) {
+                                    ForEach(PacingMode.allCases, id: \.self) { option in
                                         Text(option.displayName).tag(option.rawValue)
                                     }
                                 }
@@ -174,42 +184,69 @@ struct BudgetSettingsSheet: View {
                             .padding(.horizontal, 14)
                             .frame(minHeight: 46)
 
-                            if frequency != .semimonthly {
+                            Text(selectedMode.shortHint)
+                                .font(.caption2)
+                                .foregroundStyle(AppColor.inkTertiary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 14)
+                                .padding(.bottom, 10)
+
+                            if selectedMode == .payday {
                                 Divider().overlay(AppColor.hairline)
 
-                                DatePicker("Payday", selection: anchorDateBinding, displayedComponents: .date)
-                                    .font(.footnote)
-                                    .foregroundStyle(AppColor.inkSecondary)
-                                    .tint(AppColor.sage)
-                                    .padding(.horizontal, 14)
-                                    .frame(minHeight: 46)
-                            }
+                                HStack {
+                                    Text("Frequency")
+                                        .font(.footnote)
+                                        .foregroundStyle(AppColor.inkSecondary)
+                                    Spacer()
+                                    Picker("Frequency", selection: $paydayFrequencyRaw) {
+                                        ForEach(PaydayFrequency.allCases, id: \.self) { option in
+                                            Text(option.displayName).tag(option.rawValue)
+                                        }
+                                    }
+                                    .pickerStyle(.menu)
+                                    .tint(AppColor.inkPrimary)
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 46)
 
-                            Divider().overlay(AppColor.hairline)
+                                if frequency != .semimonthly {
+                                    Divider().overlay(AppColor.hairline)
 
-                            HStack(spacing: 8) {
-                                Text("Payday budget")
-                                    .font(.footnote)
-                                    .foregroundStyle(AppColor.inkSecondary)
-                                Spacer()
-                                Text(BudgetCalculations.currencySymbol(for: homeCurrency))
-                                    .font(.footnote)
-                                    .foregroundStyle(AppColor.inkTertiary)
-                                TextField("Auto", text: $paydayBudgetText)
-                                    .keyboardType(.decimalPad)
-                                    .font(.footnote.weight(.semibold))
-                                    .monospacedDigit()
-                                    .multilineTextAlignment(.trailing)
-                                    .foregroundStyle(AppColor.inkPrimary)
-                                    .focused($focusedField, equals: .paydayBudget)
-                                    .autocorrectionDisabled()
-                                    .textInputAutocapitalization(.never)
-                                    .frame(minWidth: 90)
+                                    DatePicker("Payday", selection: anchorDateBinding, displayedComponents: .date)
+                                        .font(.footnote)
+                                        .foregroundStyle(AppColor.inkSecondary)
+                                        .tint(AppColor.sage)
+                                        .padding(.horizontal, 14)
+                                        .frame(minHeight: 46)
+                                }
+
+                                Divider().overlay(AppColor.hairline)
+
+                                HStack(spacing: 8) {
+                                    Text("Payday budget")
+                                        .font(.footnote)
+                                        .foregroundStyle(AppColor.inkSecondary)
+                                    Spacer()
+                                    Text(BudgetCalculations.currencySymbol(for: homeCurrency))
+                                        .font(.footnote)
+                                        .foregroundStyle(AppColor.inkTertiary)
+                                    TextField("Auto", text: $paydayBudgetText)
+                                        .keyboardType(.decimalPad)
+                                        .font(.footnote.weight(.semibold))
+                                        .monospacedDigit()
+                                        .multilineTextAlignment(.trailing)
+                                        .foregroundStyle(AppColor.inkPrimary)
+                                        .focused($focusedField, equals: .paydayBudget)
+                                        .autocorrectionDisabled()
+                                        .textInputAutocapitalization(.never)
+                                        .frame(minWidth: 90)
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 46)
+                                .contentShape(Rectangle())
+                                .onTapGesture { focusedField = .paydayBudget }
                             }
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 46)
-                            .contentShape(Rectangle())
-                            .onTapGesture { focusedField = .paydayBudget }
                         }
                     }
                     .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
@@ -226,7 +263,7 @@ struct BudgetSettingsSheet: View {
                             editingBillsRule = billsRule
                         } label: {
                             HStack {
-                                Text("Bills & Utilities Reserve")
+                                Text("Bills & Utilities Estimate")
                                     .font(.footnote.weight(.medium))
                                     .foregroundStyle(AppColor.inkPrimary)
                                 Spacer()
@@ -272,20 +309,21 @@ struct BudgetSettingsSheet: View {
                         .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
                 )
 
-                Button {
-                    save()
-                } label: {
-                    Text("Save Settings")
-                        .font(.appMerchant)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: AppMetrics.buttonMinHeight)
-                        .background(AppColor.sage, in: RoundedRectangle(cornerRadius: AppMetrics.buttonRadius, style: .continuous))
+                    Button {
+                        save()
+                    } label: {
+                        Text("Save Settings")
+                            .font(.appMerchant)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: AppMetrics.buttonMinHeight)
+                            .background(AppColor.sage, in: RoundedRectangle(cornerRadius: AppMetrics.buttonRadius, style: .continuous))
+                    }
                 }
+                .padding(.horizontal, AppMetrics.screenMargin)
+                .padding(.top, 20)
+                .padding(.bottom, 16)
             }
-            .padding(.horizontal, AppMetrics.screenMargin)
-            .padding(.top, 20)
-            .padding(.bottom, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(AppColor.canvas.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
@@ -305,6 +343,16 @@ struct BudgetSettingsSheet: View {
             .onAppear {
                 setCap(overallRule?.monthlyLimit ?? .zero)
                 paydayBudgetText = paydayBudgetRaw
+                // Respect legacy paydayEnabled toggle if pacingMode has not yet been customized.
+                if paydayEnabled && UserDefaults.standard.string(forKey: AppPreferences.pacingModeKey) == nil {
+                    pacingModeRaw = PacingMode.payday.rawValue
+                }
+            }
+            .onChange(of: pacingEnabled) { _, newValue in
+                paydayEnabled = newValue && selectedMode == .payday
+            }
+            .onChange(of: pacingModeRaw) { _, _ in
+                paydayEnabled = pacingEnabled && selectedMode == .payday
             }
             .sheet(item: $editingBillsRule) { rule in
                 EditCategoryBudgetSheet(
@@ -320,7 +368,7 @@ struct BudgetSettingsSheet: View {
             }
         }
         .presentationBackground(AppColor.canvas)
-        .presentationDetents([.height(sheetHeight)])
+        .presentationDetents([.height(min(sheetHeight, 620)), .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -338,6 +386,7 @@ struct BudgetSettingsSheet: View {
         } else {
             modelContext.insert(BudgetRule(monthlyLimit: finalCap, upcomingBillsReserve: .zero, isOverallCap: true))
         }
+        paydayEnabled = pacingEnabled && selectedMode == .payday
         if let parsed = DecimalParser.parseExactDecimal(paydayBudgetText), parsed > 0 {
             paydayBudgetRaw = NSDecimalNumber(decimal: parsed).stringValue
         } else {

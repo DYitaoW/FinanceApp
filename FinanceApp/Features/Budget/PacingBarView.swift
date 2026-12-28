@@ -4,12 +4,14 @@ import SwiftUI
 /// optional vertical `Today` pacing tick marker, and optional 4-tier budget color thresholds.
 struct PacingBarView: View {
     let spentFraction: Double
+    var todayFraction: Double = 0
     var reserveFraction: Double = 0
     var paceFraction: Double?
     var paydayFractions: [Double] = []
     var rawFraction: Double?
     var useThresholds: Bool = false
     var showTodayLabel: Bool = false
+    var paceLabel: String = "Today"
     var barHeight: CGFloat = 8
 
     private var trackColor: Color {
@@ -33,10 +35,12 @@ struct PacingBarView: View {
             let rawWidth = geo.size.width
             let width = rawWidth.isFinite ? max(0, rawWidth) : 0
             let safeSpent = spentFraction.isFinite ? max(0, min(1, spentFraction)) : 0
+            let safeToday = todayFraction.isFinite ? max(0, min(1, todayFraction)) : 0
             let safeReserve = reserveFraction.isFinite ? max(0, min(1, reserveFraction)) : 0
             let spentWidth = width * safeSpent
-            let reserveWidth = min(max(0, width - spentWidth), width * safeReserve)
-            let combinedWidth = min(width, spentWidth + reserveWidth)
+            let todayWidth = min(max(0, width - spentWidth), width * safeToday)
+            let reserveWidth = min(max(0, width - spentWidth - todayWidth), width * safeReserve)
+            let combinedWidth = min(width, spentWidth + todayWidth + reserveWidth)
             let barCenterY = (barHeight + 10) / 2
 
             ZStack(alignment: .topLeading) {
@@ -53,11 +57,18 @@ struct PacingBarView: View {
                                 .frame(width: spentWidth, height: barHeight)
                         }
 
+                        if todayWidth > 0 {
+                            Rectangle()
+                                .fill(AppColor.todaySpend)
+                                .frame(width: todayWidth, height: barHeight)
+                                .offset(x: spentWidth)
+                        }
+
                         if reserveWidth > 0 {
                             Rectangle()
                                 .fill(reserveColor)
                                 .frame(width: reserveWidth, height: barHeight)
-                                .offset(x: spentWidth)
+                                .offset(x: spentWidth + todayWidth)
                         }
                     }
                     .frame(width: combinedWidth, height: barHeight, alignment: .leading)
@@ -90,7 +101,7 @@ struct PacingBarView: View {
                         let minX: CGFloat = min(18, width / 2)
                         let maxX: CGFloat = max(minX, width - 18)
                         let labelX = min(max(tickX, minX), maxX)
-                        Text("Today")
+                        Text(paceLabel)
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(AppColor.inkTertiary)
                             .fixedSize()

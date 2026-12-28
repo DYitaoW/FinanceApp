@@ -1,7 +1,7 @@
 # Insights Page — Guide & Feature Ideas
 
 > **Status:** Placeholder tab only — do not build until Phase 1 capture accuracy is solid.  
-> **Tab Position:** 4th tab (`Ledger` · `Review` · `Budget` · **`Insights`** · `Settings`)  
+> **Tab Position:** 3rd tab (`Transactions` · `Budget` · **`Insights`** · `Settings`)  
 > **Design Tone:** Serene, scannable, insightful — zero noisy feeds or spam.
 
 ---

@@ -5,12 +5,15 @@ import SwiftUI
 /// and daily spend allowance pill.
 struct BudgetHeroCard: View {
     let spent: Decimal
+    var todaySpent: Decimal = .zero
     let upcomingBills: Decimal
     let cap: Decimal
     let homeCurrency: String
     let paceFraction: Double?
+    var paceLabel: String = "Today"
+    var pacingNote: String? = nil
     var paydayFractions: [Double] = []
-    var nextPayday: Date?
+    var nextPayday: Date? = nil
     var isCurrentMonth: Bool = true
     var perDayLeft: Decimal?
     var showCategoriesHint: Bool = false
@@ -22,9 +25,20 @@ struct BudgetHeroCard: View {
     var headlineOverride: String?
     var isHeadlineOver: Bool?
     var subtext: String?
+    var openReviewsCount: Int = 0
+    var onOpenReview: (() -> Void)?
 
     private var committed: Decimal {
         spent + upcomingBills
+    }
+
+    private var clampedTodaySpent: Decimal {
+        guard isCurrentMonth, todaySpent > 0 else { return .zero }
+        return min(max(.zero, todaySpent), max(.zero, spent))
+    }
+
+    private var priorSpent: Decimal {
+        max(.zero, spent - clampedTodaySpent)
     }
 
     private var flexibleLeft: Decimal {
@@ -55,33 +69,12 @@ struct BudgetHeroCard: View {
         VStack(alignment: .leading, spacing: 12) {
             if let monthLabel, let onPreviousMonth, let onNextMonth {
                 HStack(alignment: .center) {
-                    HStack(spacing: 4) {
-                        Button(action: onPreviousMonth) {
-                            Image(systemName: "chevron.left")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(AppColor.inkSecondary)
-                                .frame(width: 26, height: 26)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Previous month")
-
-                        Text(monthLabel)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(AppColor.inkSecondary)
-                            .monospacedDigit()
-
-                        Button(action: onNextMonth) {
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(canGoNextMonth ? AppColor.inkSecondary : AppColor.inkTertiary.opacity(0.3))
-                                .frame(width: 26, height: 26)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canGoNextMonth)
-                        .accessibilityLabel("Next month")
-                    }
+                    InlineMonthSwitcher(
+                        label: monthLabel,
+                        canGoNext: canGoNextMonth,
+                        onPrevious: onPreviousMonth,
+                        onNext: onNextMonth
+                    )
 
                     Spacer()
 
@@ -91,6 +84,10 @@ struct BudgetHeroCard: View {
                 cardContent
                     .contentShape(Rectangle())
                     .onTapGesture { onOpenCategories?() }
+
+                if openReviewsCount > 0 {
+                    reviewWarningRow
+                }
             } else {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -98,6 +95,13 @@ struct BudgetHeroCard: View {
                             .font(.appDisplay(38))
                             .monospacedDigit()
                             .foregroundStyle((isHeadlineOver ?? isOver) ? AppColor.budgetRed : AppColor.inkPrimary)
+
+                        if isCurrentMonth {
+                            Text("Today: \(BudgetCalculations.compactCurrency(max(.zero, todaySpent), code: homeCurrency))")
+                                .font(.caption.weight(.medium))
+                                .monospacedDigit()
+                                .foregroundStyle(AppColor.todaySpend)
+                        }
 
                         if let subtext {
                             Text(subtext)
@@ -113,6 +117,10 @@ struct BudgetHeroCard: View {
                 }
 
                 barAndLegend
+
+                if openReviewsCount > 0 {
+                    reviewWarningRow
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -132,6 +140,13 @@ struct BudgetHeroCard: View {
                     .monospacedDigit()
                     .foregroundStyle((isHeadlineOver ?? isOver) ? AppColor.budgetRed : AppColor.inkPrimary)
 
+                if isCurrentMonth {
+                    Text("Today: \(BudgetCalculations.compactCurrency(max(.zero, todaySpent), code: homeCurrency))")
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(AppColor.todaySpend)
+                }
+
                 if let subtext {
                     Text(subtext)
                         .font(.caption)
@@ -145,22 +160,53 @@ struct BudgetHeroCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var reviewWarningRow: some View {
+        Button {
+            onOpenReview?()
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(AppColor.budgetOrange)
+                    .frame(width: 7, height: 7)
+                Text("\(openReviewsCount) need review")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppColor.inkPrimary)
+                Spacer()
+                Text("Review")
+                    .font(.appPill)
+                    .foregroundStyle(AppColor.budgetOrange)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppColor.budgetOrange)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(AppColor.budgetOrangeTint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder
     private var barAndLegend: some View {
         if cap > 0 {
             PacingBarView(
-                spentFraction: BudgetCalculations.ratio(spent, of: cap),
+                spentFraction: BudgetCalculations.ratio(priorSpent, of: cap),
+                todayFraction: BudgetCalculations.ratio(clampedTodaySpent, of: cap),
                 reserveFraction: BudgetCalculations.ratio(upcomingBills, of: cap),
                 paceFraction: paceFraction,
                 paydayFractions: paydayFractions,
                 rawFraction: rawFraction,
                 useThresholds: true,
                 showTodayLabel: paceFraction != nil,
+                paceLabel: paceLabel,
                 barHeight: 13
             )
 
             HStack(spacing: 10) {
                 legendDot(color: statusColor, text: "Spent \(BudgetCalculations.compactCurrency(spent, code: homeCurrency))")
+                if clampedTodaySpent > 0 {
+                    legendDot(color: AppColor.todaySpend, text: "Today \(BudgetCalculations.compactCurrency(clampedTodaySpent, code: homeCurrency))")
+                }
                 legendDot(color: reserveColor, text: "Bills \(BudgetCalculations.compactCurrency(upcomingBills, code: homeCurrency))")
                 legendDot(color: AppColor.inset, text: "Budget \(BudgetCalculations.compactCurrency(cap, code: homeCurrency))")
                 if showCategoriesHint {
@@ -171,18 +217,7 @@ struct BudgetHeroCard: View {
                 }
             }
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
-
-            if isCurrentMonth, let nextPayday {
-                HStack(spacing: 5) {
-                    Capsule()
-                        .fill(AppColor.sage.opacity(0.65))
-                        .frame(width: 2, height: 9)
-                    Text("Next payday \(nextPayday.formatted(.dateTime.month(.abbreviated).day()))")
-                        .font(.caption2)
-                        .foregroundStyle(AppColor.inkTertiary)
-                }
-            }
+            .minimumScaleFactor(0.75)
         } else {
             HStack {
                 Text("Tap to set budget")

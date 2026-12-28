@@ -1,7 +1,7 @@
 # Budget Page — Guide & Feature Ideas
 
 > **Status:** Implemented (`Models/BudgetRule.swift`, `Models/SavingsGoal.swift`, `Models/SavingsContribution.swift`, `Features/Budget/`).  
-> **Tab Position:** 3rd tab (`Transactions` · `Assistant` · **`Budget`** · `Insights` · `Settings`)  
+> **Tab Position:** 1st / default tab (**`Home`** · `Insights` · `Transactions` · `Settings`)  
 > **Design Tone:** Calm, warm editorial — muted 4-tier thresholds (`sage` → `yellow` → `orange` → `red`), never harsh alarms.
 
 ---
@@ -11,27 +11,35 @@
 Reference mockups: `docs/ui-budget-final.jpg` (plus exploration boards `docs/ui-budget-concepts.jpg` and `docs/ui-budget-flows-dark.jpg`).
 
 - **Top Hero (from Design 3 — Bills Reserve + Design 1 — Pacing Tick):**
-  - Shows flexible cash left (`$532 left` in New York serif). When **Payday pacing** is enabled on the current month, the large serif headline and `$XX/day` pill spotlight the **active payday period remaining**, with a quiet **`Monthly: $X of $Y`** subtext directly underneath.
-  - Connected segmented progress bar (`13pt`): **Spent** (4-tier status color, rounded left / flat right seam) flush with **Upcoming Bills** (`sand`, flat left / rounded right end), clipped into a single capsule over the remaining track, with a vertical **`Today`** pacing tick marker (hidden on past periods).
-  - **Unified Bills Reserve:** Powered directly by the **`Bills & Utilities`** category budget limit (`max(billsBudget - billsSpent, upcomingRecurringBills)`) instead of a separate manual reserve field — never double-counts bills already paid.
+  - Shows flexible cash left (`$532 left` in New York serif) with **`Today: $X`** in calm slate blue (`AppColor.todaySpend`) directly underneath. When **Payday pacing** is enabled on the current month, the large serif headline and `$XX/day` pill spotlight the **active payday period remaining**, with quiet **`Monthly: $X of $Y`** subtext right underneath. No pacing captions (`No history yet`, etc.) ever appear on the hero card.
+  - Connected 3-segment progress bar (`13pt`): **Prior days spent** (4-tier status color) flush with **Today's spend** (`AppColor.todaySpend` blue) flush with **Upcoming Bills & Recurring** (`sand`), clipped into a single capsule over the remaining track, with a vertical pacing tick marker (hidden on past periods or when off).
+  - Conditional orange warning bar at the bottom of the hero card (`● X need review · Review ›`) when `openReviews.count > 0`, routing directly to `ReviewInboxView`.
+  - **Unified Bills & Recurring Estimate:** Combines the **`Bills & Utilities`** estimate (`max(billsBudget - billsSpent, upcomingBillsRecurring)`) with **all remaining occurrences** of active recurring payments in other categories inside the month (`BudgetCalculations.upcomingRecurringSplit`), feeding both the hero bar's Estimate segment and pacing modes like `Bills First` without double-counting.
   - Compact legend pills: `Spent $X` · `Bills $Y` · `Budget $Z`.
   - Status pill: estimated **`$XX/day`** left on the active period (`$X left` on past periods, `Over budget` when exceeded, `Unlimited` when cap is 0).
 - **Overall Layout (from Design 2 — Grid + Savings):**
-  - Header row: serif `Budget` (left) + `42×42pt` `+` menu button (right: `Add Expense`, `New Category`, **`Pin Categories`**, `New Goal`).
+  - Header row: serif `Budget` (left) + circular `42×42pt` **`clock.arrow.circlepath`** Budget History button (`BudgetHistoryView`, grouped by year across previous years), **`slider.horizontal.3`** Budget Settings button, and `+` menu button (right: `Add Expense`, `New Category`, **`Pin Categories`**, `New Goal`).
   - Integrated hero switcher: inline **`‹  December  ›`** sits inside the top-left of `BudgetHeroCard` (opposite the `$X/day` pill), keeping the top of the screen calm and matching `Ledger`. Forward arrow disables on the current month; budgets always run strictly **month-by-month**.
   - **Pinned Categories (`PinCategoriesSheet.swift`):** Real categories from the Categories view can be pinned to appear in a quick 2×2 grid right below the hero card on the main Budget screen (while still remaining inside `CategoryBudgetsView`).
-  - **Payday Pacing (`BudgetSettingsSheet.swift`):** Optional paycheck pacing guide (`Weekly`, `Every 2 Weeks`, `1st & 15th`, `Monthly`) plus an optional **`Payday budget`** (`Auto` prorates from the monthly cap, or enter a custom per-paycheck amount) stored in `AppPreferences`. Budgets stay calendar-monthly; paydays falling inside the month render as subtle vertical **sage tick markers** along the hero & category progress bars, the hero headline shows the active payday period remaining with `Monthly: $X of $Y` subtext underneath, and a quiet `Next payday <date>` caption appears on the active month hero card.
+  - **Pacing Modes (`BudgetSettingsSheet.swift`):** Toggle pacing marker on/off and pick what it represents (`PacingMode`):
+    - **`Linear Daily`** — even daily spend across the month (`Today`).
+    - **`Payday`** — active paycheck cycle budgeting & hero countdown (`Weekly`, `Every 2 Weeks`, `1st & 15th`, `Monthly` + optional **`Payday budget`**, `Auto` or custom amount), with subtle sage payday ticks & `Next payday <date>` caption.
+    - **`Historical Avg`** — average share of spending by this day across up to 6 prior tracked months (`Avg` + `Avg by day X: $Y`).
+    - **`Last Month`** — compares cumulative spending by this day last month against your current budget (`Last mo` + `Last month: $Y by day X`).
+    - **`Bills First`** — front-loads fixed bills reserve on day 1 and paces flexible money linearly (`Target`).
+    - **`Weekend Weighted`** — weights Fri–Sun at `1.4×` Mon–Thu (`Today`).
   - **Categories:** `Subscriptions` category removed (streaming/news remapped to `Entertainment`; cloud/software remapped to `Bills & Utilities`; `Amazon Prime` to `Shopping`). Existing installs migrate automatically inside `seedDefaultCategoriesIfNeeded()`.
   - **Retroactive past months:** Untracked past months (no transactions & not unlocked) render grayed out with a **`No tracking`** card and **`Start`** button. Once unlocked (persisted in `AppPreferences.unlockedMonthsKey`), a **`+ Log expense`** pill opens the unified Add sheet in **Expense** mode for manual entry.
   - **Header & Modals:** Top-right **`+`** menu opens single-purpose compact sheets with no top mode tabs:
     - **`AddExpenseSheet.swift`:** Centered serif amount input, grouped `Name` / `Category` dropdown picker / `Date` (defaults to today) / `Recurring` (`AppToggleRow`) / `Repeats` card, minimal sheet height (`.height(448)` / `.height(500)`).
     - **`NewCategorySheet.swift`:** Compact custom category builder (no preview card) with `Name`, dropdown SF Symbol `Icon` picker (20 icons), `Unlimited` toggle, and optional `Monthly limit`.
     - **`AddGoalSheet.swift`:** Compact `New Goal` sheet (`Name` + `Target`).
-    - **`BudgetSettingsSheet.swift`:** Compact unified settings sheet (no preview card) with direct editable **`OVERALL CAP`** (`−` / `+`), **`PACING`** (`Budget by payday`, `Frequency`, `Payday`, and optional **`Payday budget`** with `Auto` prorating), a linked **`Bills & Utilities Reserve`** row, and a linked **`Month-End Surplus`** row.
+    - **`BudgetSettingsSheet.swift`:** Compact scrollable settings sheet (no preview card) with direct editable **`OVERALL CAP`** (`−` / `+`), **`PACING`** (`Pacing marker` toggle + `Mode` picker covering `Linear Daily`, `Payday`, `Historical Avg`, `Last Month`, `Bills First`, `Weekend Weighted`, plus payday fields when `Payday` is selected), a linked **`Bills & Utilities Estimate`** row, and a linked **`Month-End Surplus`** row.
     - **`SurplusSplitSheet.swift`:** Configures automatic end-of-month transfer of leftover overall budget surplus into one or multiple unreached savings goals by percentage split (`Split evenly` shortcut, exact `Decimal` math, caps at remaining target, runs once per completed month via `IngestionCoordinator.applyMonthEndSurplusIfNeeded`).
   - **`RECURRING` section (`RecurringExpenseRow.swift`):** Shown below `SAVINGS GOALS` whenever recurring bills exist, with Pause/Resume and Delete actions.
   - **Category Budgets Submenu (`CategoryBudgetsView.swift`):** Tapping the main **`BudgetHeroCard`** pushes `CategoryBudgetsView` (**hides the global tab bar** until returning). Combines **Concept C** (top-right `···` menu with `Edit overall cap`, `Edit bills estimate`, `Payday settings`; `Sort` + `Edit` controls on the `CATEGORIES` header; subtle pencil glyphs on cards) and **Concept A** (floating bottom thumb dock with **`Edit Cap`** and sage **`+ Add`**). The main Budget tab keeps only the hero card (`Categories ›` hint), **`SAVINGS GOALS`**, and **`RECURRING`**.
-  - **`SAVINGS GOALS` section** right underneath: full-width slim cards (`Emergency Fund`, `Japan Trip`, etc.) with calm sage progress bars (never turn red at 100%), `Reached` pill when complete, `Auto +$X/mo` tag when monthly auto-allocate is active, `Surplus X%` tag when month-end surplus split is enabled, a quiet **`Surplus`** pill button in the section header, and quick `+ Add` button.
+  - **Weekly Win slot:** Calm 1-line card between the hero card and pinned categories showing a quiet weekly spend comparison (e.g., `Spent $42 less than last week`).
+  - **Compact `Savings` & `Recurring` shortcut buttons:** Side-by-side summary buttons opening dedicated detail pages: **`SavingsGoalsView.swift`** (total saved, `Surplus` split, all goals, `+ New Goal`) and **`RecurringExpensesView.swift`** (estimated monthly total, active/paused lists, `+ Add`).
 - **4-Tier Spending Bar Thresholds:**
   - `< 65%` — **Sage** (`AppColor.sage`)
   - `65–79%` — **Yellow** (`AppColor.budgetYellow`)

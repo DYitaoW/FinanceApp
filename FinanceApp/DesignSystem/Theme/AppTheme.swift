@@ -64,6 +64,9 @@ public nonisolated enum AppColor {
     /// Upcoming bills reserve sand segment (#D6CFC1 Light / #5B5E55 Warm Dark)
     public static let reserve = Color.dynamic(light: 0xD6CFC1, dark: 0x5B5E55)
 
+    /// Current day's spending segment — calm editorial slate blue (#4A7C9B Light / #6FA3C2 Warm Dark)
+    public static let todaySpend = Color.dynamic(light: 0x4A7C9B, dark: 0x6FA3C2)
+
     public static let budgetYellowTint = Color.dynamic(light: 0xF7F1DD, dark: 0x332D1B)
     public static let budgetOrangeTint = Color.dynamic(light: 0xF9EAE0, dark: 0x38271D)
     public static let budgetRedTint = Color.dynamic(light: 0xF7E4E3, dark: 0x382221)

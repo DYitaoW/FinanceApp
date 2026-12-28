@@ -26,7 +26,7 @@ struct LedgerRowView: View {
                     if transaction.isCategoryAISuggested {
                         Image(systemName: "sparkles")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(AppColor.terracotta)
+                            .foregroundStyle(AppColor.budgetOrange)
                             .accessibilityLabel("AI category, review")
                     } else {
                         Circle()
@@ -79,7 +79,7 @@ struct LedgerRowView: View {
     }
 
     private var statusDotColor: Color {
-        transaction.verificationState == .needsReview ? AppColor.terracotta : AppColor.sage
+        transaction.verificationState == .needsReview ? AppColor.budgetOrange : AppColor.sage
     }
 
     private var signedDisplayAmount: String {

@@ -374,21 +374,87 @@ actor IngestionCoordinator {
 
     // MARK: - User Review & Audit Actions
 
-    func confirmReviewItem(id reviewItemID: UUID) throws {
+    func confirmReviewItem(
+        id reviewItemID: UUID,
+        editedMerchant: String? = nil,
+        editedAmount: Decimal? = nil,
+        editedDirection: TransactionDirection? = nil,
+        editedCategoryName: String? = nil
+    ) throws {
         guard let item = try fetchReviewItem(id: reviewItemID) else { return }
         item.status = .resolved
         item.resolvedAt = Date()
         if let tx = item.transaction {
+            if let editedMerchant {
+                let trimmed = editedMerchant.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    tx.cleanMerchant = trimmed
+                }
+            }
+            if let editedAmount, editedAmount >= 0 {
+                tx.amount = editedAmount
+            }
+            if let editedDirection {
+                tx.direction = editedDirection
+                tx.isExcludedFromTotals = editedDirection.defaultExcludedFromTotals
+            }
+            if let editedCategoryName, let resolvedCategory = try fetchCategory(named: editedCategoryName) {
+                tx.category = resolvedCategory
+            }
+
             tx.verificationState = .userConfirmed
             tx.isCategoryAISuggested = false
             tx.updatedAt = Date()
-            if let alias = tx.merchantAlias {
-                alias.isAISuggested = false
-                alias.createdByUser = true
-                alias.lastUsedAt = Date()
+
+            // Auto-learn merchants after 2 manual approvals of the same pattern.
+            let pattern = MerchantNormalizer.normalizedPattern(for: tx.rawMerchant.isEmpty ? tx.cleanMerchant : tx.rawMerchant)
+            if !pattern.isEmpty {
+                let count = Self.incrementAutoLearnCount(for: pattern)
+                if let alias = tx.merchantAlias {
+                    if count >= 2 || editedCategoryName != nil || editedMerchant != nil {
+                        alias.displayName = tx.cleanMerchant
+                        if let cat = tx.category {
+                            alias.defaultCategory = cat
+                        }
+                        alias.isAISuggested = false
+                        alias.createdByUser = true
+                        alias.lastUsedAt = Date()
+                    }
+                } else if count >= 2 {
+                    let existing = try fetchAlias(pattern: pattern)
+                    if let existing {
+                        existing.displayName = tx.cleanMerchant
+                        existing.defaultCategory = tx.category ?? existing.defaultCategory
+                        existing.isAISuggested = false
+                        existing.createdByUser = true
+                        existing.matchCount += 1
+                        existing.lastUsedAt = Date()
+                        tx.merchantAlias = existing
+                    } else {
+                        let learned = MerchantAlias(
+                            normalizedPattern: pattern,
+                            displayName: tx.cleanMerchant,
+                            defaultCategory: tx.category,
+                            createdByUser: true,
+                            isAISuggested: false
+                        )
+                        modelContext.insert(learned)
+                        tx.merchantAlias = learned
+                    }
+                }
             }
         }
         try modelContext.save()
+    }
+
+    private static let autoLearnKey = "app.autoLearn.merchantApprovals"
+
+    private static func incrementAutoLearnCount(for pattern: String) -> Int {
+        var counts = (UserDefaults.standard.dictionary(forKey: autoLearnKey) as? [String: Int]) ?? [:]
+        let next = (counts[pattern] ?? 0) + 1
+        counts[pattern] = next
+        UserDefaults.standard.set(counts, forKey: autoLearnKey)
+        return next
     }
 
     func discardReviewItem(id reviewItemID: UUID) throws {
@@ -608,33 +674,34 @@ actor IngestionCoordinator {
     ) async throws -> IngestionResult {
         let cleanedText = BoilerplateStripper.clean(payload.combinedText)
 
-        // [3] Pre-Filter gate (OTP / promo / login / redacted preview).
+        // [3] Pre-Filter gate: flag ambiguous / promo / OTP / redacted previews for Review
+        // instead of silently dropping them, since automations are already scoped to chosen apps.
+        var forcedReviewReason: ReviewReason?
+        var forcedReviewDetail: String?
         if !forceBypassPreFilter {
             switch PreFilter.evaluate(cleanedText: cleanedText, payload: payload, defaultCurrency: defaultCurrency) {
             case .pass:
                 break
             case .reject(let reason):
-                rawEvent.processingStatus = .filteredOut
+                if reason == "empty_text" {
+                    rawEvent.processingStatus = .filteredOut
+                    rawEvent.filterReason = reason
+                    rawEvent.parserVersion = "prefilter-v1.0"
+                    try modelContext.save()
+                    return IngestionResult(
+                        rawEventID: rawEvent.id,
+                        transactionID: nil,
+                        outcome: .filteredOut,
+                        message: "Filtered out (empty_text)."
+                    )
+                }
                 rawEvent.filterReason = reason
-                rawEvent.parserVersion = "prefilter-v1.0"
-                try modelContext.save()
-                return IngestionResult(
-                    rawEventID: rawEvent.id,
-                    transactionID: nil,
-                    outcome: .filteredOut,
-                    message: "Filtered out (\(reason))."
-                )
+                forcedReviewReason = .lowConfidence
+                forcedReviewDetail = "Flagged by pre-filter (\(reason.replacingOccurrences(of: "_", with: " ")))."
             case .redactedPreview(let reason):
-                rawEvent.processingStatus = .needsReview
                 rawEvent.filterReason = reason
-                rawEvent.parserVersion = "prefilter-v1.0"
-                try modelContext.save()
-                return IngestionResult(
-                    rawEventID: rawEvent.id,
-                    transactionID: nil,
-                    outcome: .redactedPreviewFlagged,
-                    message: reason
-                )
+                forcedReviewReason = .lowConfidence
+                forcedReviewDetail = reason
             }
         }
 
@@ -643,15 +710,9 @@ actor IngestionCoordinator {
         rawEvent.parserVersion = candidate.parserVersion
 
         if candidate.direction == .nonTransaction {
-            rawEvent.processingStatus = .filteredOut
-            rawEvent.filterReason = "non_transaction"
-            try modelContext.save()
-            return IngestionResult(
-                rawEventID: rawEvent.id,
-                transactionID: nil,
-                outcome: .filteredOut,
-                message: "Classified as non-transaction."
-            )
+            rawEvent.filterReason = rawEvent.filterReason ?? "non_transaction"
+            forcedReviewReason = forcedReviewReason ?? .lowConfidence
+            forcedReviewDetail = forcedReviewDetail ?? candidate.reasoning
         }
 
         // [5] Merchant normalization & local alias lookup.
@@ -726,7 +787,7 @@ actor IngestionCoordinator {
 
         // [7] Deduplication against recent non-archived transactions.
         let dedupDecision: DedupDecision
-        if !skipAutoMerge && amount > 0 {
+        if !skipAutoMerge && forcedReviewReason == nil && amount > 0 {
             let existingSnapshots = try fetchRecentTransactionSnapshots(around: payload.receivedAt)
             let incomingSnapshot = IncomingTransactionSnapshot(
                 amount: amount,
@@ -777,10 +838,10 @@ actor IngestionCoordinator {
         }
 
         // [8] Create canonical Transaction & route confidence.
-        var reviewReason = candidate.reviewReason
+        var reviewReason = forcedReviewReason ?? candidate.reviewReason
         var candidateDuplicateID: UUID?
         var duplicateScore: Double?
-        var detailMessage = candidate.reasoning
+        var detailMessage = forcedReviewDetail ?? candidate.reasoning
 
         if case .possibleDuplicate(let targetID, let score, let specialReason, let detail) = dedupDecision {
             reviewReason = specialReason
@@ -793,6 +854,32 @@ actor IngestionCoordinator {
             reviewReason = .lowConfidence
         }
 
+        // Optional on-device Apple Intelligence confidence double-check:
+        // compare both scores and keep the lower one for conservative routing.
+        var finalConfidence = candidate.confidenceScore
+        if forcedReviewReason != nil {
+            finalConfidence = min(finalConfidence, 0.45)
+        }
+        let isStructuredWallet = (payload.sourceType == .wallet && payload.structuredAmount != nil)
+        if !isStructuredWallet,
+           candidate.amount != nil,
+           let aiCheck = await FoundationModelConfidenceChecker.verify(
+               cleanedText: cleanedText,
+               amount: amount,
+               currencyCode: currency,
+               merchant: cleanMerchant,
+               direction: candidate.direction,
+               isPending: candidate.isPending
+           ) {
+            if aiCheck.score < finalConfidence {
+                finalConfidence = aiCheck.score
+                if finalConfidence < 0.80 && reviewReason == nil {
+                    reviewReason = .lowConfidence
+                    detailMessage = "Confidence: \(Int(aiCheck.score * 100))% · \(aiCheck.reason)"
+                }
+            }
+        }
+
         // Flag AI-assigned categories for user review (without masking higher-priority reasons).
         if isCategoryAISuggested && reviewReason == nil {
             reviewReason = .aiCategoryCheck
@@ -801,8 +888,9 @@ actor IngestionCoordinator {
 
         let isAutoVerified = (reviewReason == nil)
             && candidate.amount != nil
-            && candidate.confidenceScore >= 0.80
+            && finalConfidence >= 0.80
             && candidate.direction != .declined
+            && candidate.direction != .nonTransaction
 
         let verificationState: VerificationState = isAutoVerified ? .autoVerified : .needsReview
 
@@ -815,7 +903,7 @@ actor IngestionCoordinator {
             cleanMerchant: cleanMerchant,
             isPending: candidate.isPending,
             verificationState: verificationState,
-            confidenceScore: candidate.confidenceScore,
+            confidenceScore: finalConfidence,
             cardHint: candidate.cardHint,
             highestSourcePriority: payload.sourceType.mergePriority,
             hasVerifiedDate: payload.hasVerifiedDate,

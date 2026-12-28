@@ -12,12 +12,37 @@ struct MonthLedgerView: View {
     @Query(sort: \Transaction.occurredAt, order: .reverse)
     private var allTransactions: [Transaction]
 
+    @State private var monthOffset: Int = 0
+    @State private var didInitOffset: Bool = false
+    @State private var selectedFilter: TransactionFilter = .all
+    @State private var searchText: String = ""
+
+    private var activePeriod: BudgetCalculations.BudgetPeriod {
+        BudgetCalculations.currentCalendarPeriod(monthOffset: monthOffset)
+    }
+
     private var monthTransactions: [Transaction] {
-        let calendar = Calendar.current
-        return allTransactions.filter {
+        allTransactions.filter {
             $0.verificationState != .mergedArchive
                 && $0.verificationState != .discarded
-                && calendar.isDate($0.occurredAt, equalTo: monthStart, toGranularity: .month)
+                && $0.occurredAt >= activePeriod.start
+                && $0.occurredAt < activePeriod.end
+        }
+    }
+
+    private var filteredTransactions: [Transaction] {
+        monthTransactions.filter {
+            selectedFilter.matches($0, homeCurrency: homeCurrency, query: searchText)
+        }
+    }
+
+    private var spentToday: Decimal {
+        let calendar = Calendar.current
+        let now = Date()
+        return allTransactions.reduce(Decimal.zero) { partial, tx in
+            guard tx.isCountedInSpending, calendar.isDate(tx.occurredAt, inSameDayAs: now) else { return partial }
+            guard let amount = tx.signedSpendingAmount(in: homeCurrency) else { return partial }
+            return partial + amount
         }
     }
 
@@ -36,7 +61,7 @@ struct MonthLedgerView: View {
 
     private var groupedByDay: [(day: Date, items: [Transaction])] {
         let calendar = Calendar.current
-        let dict = Dictionary(grouping: monthTransactions) { calendar.startOfDay(for: $0.occurredAt) }
+        let dict = Dictionary(grouping: filteredTransactions) { calendar.startOfDay(for: $0.occurredAt) }
         return dict
             .sorted { $0.key > $1.key }
             .map { (day: $0.key, items: $0.value) }
@@ -45,7 +70,12 @@ struct MonthLedgerView: View {
     var body: some View {
         List {
             summaryCard
-                .listRowInsets(EdgeInsets(top: 12, leading: AppMetrics.screenMargin, bottom: 16, trailing: AppMetrics.screenMargin))
+                .listRowInsets(EdgeInsets(top: 12, leading: AppMetrics.screenMargin, bottom: 12, trailing: AppMetrics.screenMargin))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+
+            TransactionFilterBar(selection: $selectedFilter, searchText: $searchText)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
 
@@ -104,16 +134,36 @@ struct MonthLedgerView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(AppColor.canvas)
-        .navigationTitle(monthStart.formatted(.dateTime.month(.wide).year()))
+        .navigationTitle("Transactions")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            guard !didInitOffset else { return }
+            let calendar = Calendar.current
+            let currentStart = BudgetCalculations.monthStart(for: Date(), calendar: calendar)
+            let targetStart = BudgetCalculations.monthStart(for: monthStart, calendar: calendar)
+            let diff = calendar.dateComponents([.month], from: currentStart, to: targetStart).month ?? 0
+            monthOffset = min(0, diff)
+            didInitOffset = true
+        }
     }
 
     private var summaryCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("SPENT")
-                .font(.appSectionHeader)
-                .tracking(0.8)
-                .foregroundStyle(AppColor.inkTertiary)
+            HStack(alignment: .center) {
+                InlineMonthSwitcher(
+                    label: activePeriod.label,
+                    canGoNext: !activePeriod.isCurrent,
+                    onPrevious: { monthOffset -= 1 },
+                    onNext: { monthOffset = min(0, monthOffset + 1) }
+                )
+
+                Spacer()
+
+                Text("SPENT")
+                    .font(.appSectionHeader)
+                    .tracking(0.8)
+                    .foregroundStyle(AppColor.inkTertiary)
+            }
 
             Text(formatCurrency(monthlySummary.total, code: homeCurrency))
                 .font(.appDisplay(36))
@@ -121,6 +171,17 @@ struct MonthLedgerView: View {
                 .foregroundStyle(AppColor.inkPrimary)
 
             HStack(spacing: 8) {
+                if activePeriod.isCurrent {
+                    Text("Today: \(formatCurrency(spentToday, code: homeCurrency))")
+                        .font(.footnote.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(AppColor.inkPrimary)
+
+                    Text("·")
+                        .font(.footnote)
+                        .foregroundStyle(AppColor.inkTertiary)
+                }
+
                 Text(monthTransactions.count == 1 ? "1 Transaction Found" : "\(monthTransactions.count) Transactions Found")
                     .font(.footnote)
                     .foregroundStyle(AppColor.inkSecondary)
@@ -131,6 +192,8 @@ struct MonthLedgerView: View {
                         .foregroundStyle(AppColor.inkTertiary)
                 }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(AppMetrics.heroPadding)

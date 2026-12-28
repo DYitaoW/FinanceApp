@@ -9,6 +9,8 @@ import SwiftUI
 struct BudgetView: View {
     @Environment(\.modelContext) private var modelContext
     @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
+    @AppStorage(AppPreferences.pacingEnabledKey) private var pacingEnabled: Bool = true
+    @AppStorage(AppPreferences.pacingModeKey) private var pacingModeRaw: String = PacingMode.linear.rawValue
     @AppStorage(AppPreferences.paydayEnabledKey) private var paydayEnabled: Bool = false
     @AppStorage(AppPreferences.paydayFrequencyKey) private var paydayFrequencyRaw: String = PaydayFrequency.biweekly.rawValue
     @AppStorage(AppPreferences.paydayAnchorDateKey) private var paydayAnchorTimestamp: Double = Date().timeIntervalSince1970
@@ -27,13 +29,18 @@ struct BudgetView: View {
     @Query(sort: \RecurringExpense.nextDueDate)
     private var recurringExpenses: [RecurringExpense]
 
+    @Query(filter: #Predicate<ReviewItem> { $0.statusRaw == "open" })
+    private var openReviews: [ReviewItem]
+
     @State private var periodOffset: Int = 0
     @State private var unlockedMonths: Set<String> = AppPreferences.unlockedMonthKeys()
     @State private var activeSheet: ActiveSheet?
     @State private var editingRule: BudgetRule?
-    @State private var contributingGoal: SavingsGoal?
-    @State private var selectedGoal: SavingsGoal?
     @State private var showingCategories: Bool = false
+    @State private var showingHistory: Bool = false
+    @State private var showingReview: Bool = false
+    @State private var showingSavings: Bool = false
+    @State private var showingRecurring: Bool = false
 
     private enum ActiveSheet: Identifiable {
         case addExpense(defaultDate: Date)
@@ -41,6 +48,7 @@ struct BudgetView: View {
         case pinCategories
         case newGoal
         case surplusSplit
+        case budgetSettings
 
         var id: String {
             switch self {
@@ -49,6 +57,7 @@ struct BudgetView: View {
             case .pinCategories: "pin"
             case .newGoal: "goal"
             case .surplusSplit: "surplus"
+            case .budgetSettings: "settings"
             }
         }
     }
@@ -68,8 +77,22 @@ struct BudgetView: View {
         BudgetCalculations.currentCalendarPeriod(monthOffset: periodOffset)
     }
 
+    private var activePacingMode: PacingMode {
+        if let explicit = PacingMode(rawValue: pacingModeRaw) {
+            if paydayEnabled && UserDefaults.standard.string(forKey: AppPreferences.pacingModeKey) == nil {
+                return .payday
+            }
+            return explicit
+        }
+        return paydayEnabled ? .payday : .linear
+    }
+
+    private var isPaydayModeActive: Bool {
+        pacingEnabled && activePacingMode == .payday
+    }
+
     private var paydayMarkers: [Double] {
-        guard paydayEnabled else { return [] }
+        guard isPaydayModeActive else { return [] }
         let freq = PaydayFrequency(rawValue: paydayFrequencyRaw) ?? .biweekly
         return BudgetCalculations.paydayFractions(
             in: activePeriod,
@@ -79,7 +102,7 @@ struct BudgetView: View {
     }
 
     private var nextPaydayDate: Date? {
-        guard paydayEnabled, activePeriod.isCurrent else { return nil }
+        guard isPaydayModeActive, activePeriod.isCurrent else { return nil }
         let freq = PaydayFrequency(rawValue: paydayFrequencyRaw) ?? .biweekly
         return BudgetCalculations.nextPayday(
             frequency: freq,
@@ -107,8 +130,26 @@ struct BudgetView: View {
             && !unlockedMonths.contains(activePeriod.key)
     }
 
+    private var paceResult: BudgetCalculations.PaceResult {
+        let billsSpent = BudgetCalculations.spendingTotal(
+            transactions: allTransactions,
+            in: activePeriod,
+            homeCurrency: homeCurrency,
+            categoryID: billsRule?.category?.id
+        )
+        return BudgetCalculations.paceResult(
+            enabled: pacingEnabled,
+            mode: activePacingMode,
+            period: activePeriod,
+            transactions: allTransactions,
+            cap: overallRule?.monthlyLimit ?? .zero,
+            billsTotal: billsSpent + upcomingBillsTotal,
+            homeCurrency: homeCurrency
+        )
+    }
+
     private var paceFraction: Double? {
-        activePeriod.paceFraction
+        paceResult.fraction
     }
 
     private var overallRule: BudgetRule? {
@@ -123,6 +164,66 @@ struct BudgetView: View {
         )
     }
 
+    private var spentToday: Decimal {
+        guard isCurrentPeriod else { return .zero }
+        let calendar = Calendar.current
+        let now = Date()
+        return allTransactions.reduce(Decimal.zero) { partial, tx in
+            guard tx.isCountedInSpending, calendar.isDate(tx.occurredAt, inSameDayAs: now) else { return partial }
+            guard let amount = tx.signedSpendingAmount(in: homeCurrency) else { return partial }
+            return partial + amount
+        }
+    }
+
+    private var totalSaved: Decimal {
+        savingsGoals.reduce(Decimal.zero) { $0 + $1.currentAmount }
+    }
+
+    private var activeRecurringMonthlyEstimate: Decimal {
+        let target = homeCurrency.uppercased()
+        var total = recurringExpenses.filter(\.isActive).reduce(Decimal.zero) { partial, expense in
+            guard expense.currencyCode.uppercased() == target else { return partial }
+            switch expense.frequency {
+            case .weekly: return partial + expense.amount * Decimal(52) / Decimal(12)
+            case .biweekly: return partial + expense.amount * Decimal(26) / Decimal(12)
+            case .monthly: return partial + expense.amount
+            case .quarterly: return partial + expense.amount / Decimal(3)
+            case .yearly: return partial + expense.amount / Decimal(12)
+            }
+        }
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &total, 0, .plain)
+        return rounded
+    }
+
+    private var weeklyWinText: String? {
+        guard isCurrentPeriod else { return nil }
+        let calendar = Calendar.current
+        let now = Date()
+        guard let weekAgo = calendar.date(byAdding: .day, value: -7, to: now),
+              let twoWeeksAgo = calendar.date(byAdding: .day, value: -14, to: now) else {
+            return nil
+        }
+        var thisWeek = Decimal.zero
+        var lastWeek = Decimal.zero
+        for tx in allTransactions where tx.isCountedInSpending {
+            guard let amt = tx.signedSpendingAmount(in: homeCurrency) else { continue }
+            if tx.occurredAt >= weekAgo && tx.occurredAt <= now {
+                thisWeek += amt
+            } else if tx.occurredAt >= twoWeeksAgo && tx.occurredAt < weekAgo {
+                lastWeek += amt
+            }
+        }
+        if lastWeek > 0 && thisWeek < lastWeek {
+            let saved = lastWeek - thisWeek
+            return "Spent \(BudgetCalculations.compactCurrency(saved, code: homeCurrency)) less than last week"
+        }
+        if thisWeek > 0 && lastWeek == 0 {
+            return "\(BudgetCalculations.compactCurrency(thisWeek, code: homeCurrency)) spent in the past 7 days"
+        }
+        return nil
+    }
+
     private var billsRule: BudgetRule? {
         budgetRules.first { !$0.isOverallCap && $0.category?.name == "Bills & Utilities" }
     }
@@ -135,28 +236,23 @@ struct BudgetView: View {
             categoryID: billsRule?.category?.id
         )
         let billsBudget = billsRule?.monthlyLimit ?? .zero
-        let now = Date()
-        let recurringUpcoming: Decimal = isCurrentPeriod
-            ? recurringExpenses
-                .filter {
-                    $0.isActive
-                        && $0.currencyCode.uppercased() == homeCurrency.uppercased()
-                        && $0.nextDueDate >= activePeriod.start
-                        && $0.nextDueDate < activePeriod.end
-                        && $0.nextDueDate > now
-                }
-                .reduce(Decimal.zero) { $0 + $1.amount }
-            : .zero
+        let recurringSplit = BudgetCalculations.upcomingRecurringSplit(
+            expenses: recurringExpenses,
+            in: activePeriod,
+            homeCurrency: homeCurrency,
+            billsCategoryID: billsRule?.category?.id
+        )
 
         return BudgetCalculations.remainingBillsReserve(
             billsSpent: billsSpent,
             billsBudget: billsBudget,
-            upcomingRecurringBills: recurringUpcoming
+            upcomingRecurringBills: recurringSplit.billsUpcoming,
+            upcomingOtherRecurring: recurringSplit.otherUpcoming
         )
     }
 
     private var paydaySnapshot: BudgetCalculations.PaydaySnapshot? {
-        guard paydayEnabled, activePeriod.isCurrent else { return nil }
+        guard isPaydayModeActive, activePeriod.isCurrent else { return nil }
         let freq = PaydayFrequency(rawValue: paydayFrequencyRaw) ?? .biweekly
         let custom = DecimalParser.parseExactDecimal(paydayBudgetRaw)
         return BudgetCalculations.paydaySnapshot(
@@ -215,12 +311,13 @@ struct BudgetView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         BudgetHeroCard(
                             spent: totalSpentSelectedPeriod,
+                            todaySpent: spentToday,
                             upcomingBills: upcomingBillsTotal,
                             cap: overallRule?.monthlyLimit ?? .zero,
                             homeCurrency: homeCurrency,
                             paceFraction: paceFraction,
+                            paceLabel: paceResult.label,
                             paydayFractions: paydayMarkers,
-                            nextPayday: nextPaydayDate,
                             isCurrentMonth: isCurrentPeriod,
                             perDayLeft: effectivePerDayLeft,
                             showCategoriesHint: true,
@@ -235,7 +332,9 @@ struct BudgetView: View {
                             },
                             headlineOverride: heroHeadlineOverride,
                             isHeadlineOver: paydaySnapshot?.isOver,
-                            subtext: heroSubtext
+                            subtext: heroSubtext,
+                            openReviewsCount: openReviews.count,
+                            onOpenReview: { showingReview = true }
                         )
                         .opacity(isUntrackedPeriod ? 0.55 : 1.0)
                         .saturation(isUntrackedPeriod ? 0.25 : 1.0)
@@ -258,6 +357,9 @@ struct BudgetView: View {
                                 .buttonStyle(.plain)
                             }
                         }
+
+                        // Weekly Win line slot between hero and pinned categories
+                        weeklyWinRow
 
                         if !pinnedCategoryRules.isEmpty {
                             LazyVGrid(
@@ -283,8 +385,8 @@ struct BudgetView: View {
                                             spent: spent,
                                             limit: rule.monthlyLimit,
                                             homeCurrency: homeCurrency,
-                                            paceFraction: paceFraction,
-                                            paydayFractions: paydayMarkers
+                                            paceFraction: rule.showPacingTick ? paceFraction : nil,
+                                            paydayFractions: rule.showPacingTick ? paydayMarkers : []
                                         )
                                     }
                                     .buttonStyle(.plain)
@@ -295,82 +397,26 @@ struct BudgetView: View {
                             .allowsHitTesting(!isUntrackedPeriod)
                         }
 
-                        // Savings Goals Section (constant across every month until reached)
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text("SAVINGS GOALS")
-                                    .font(.appSectionHeader)
-                                    .tracking(0.8)
-                                    .foregroundStyle(AppColor.inkTertiary)
-
-                                Spacer()
-
-                                if !savingsGoals.isEmpty {
-                                    Button {
-                                        activeSheet = .surplusSplit
-                                    } label: {
-                                        let total = savingsGoals.filter { !$0.isReached }.reduce(0) { $0 + $1.surplusSharePercent }
-                                        Text(surplusAutoSaveEnabled ? "Surplus · \(min(100, total))%" : "Surplus")
-                                            .font(.appPill)
-                                            .foregroundStyle(surplusAutoSaveEnabled ? AppColor.sage : AppColor.inkSecondary)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 4)
-                                            .background(surplusAutoSaveEnabled ? AppColor.sageTint : AppColor.inset, in: Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+                        // Compact Savings & Recurring shortcut buttons
+                        HStack(spacing: 10) {
+                            compactShortcutButton(
+                                icon: "target",
+                                title: "Savings",
+                                value: BudgetCalculations.compactCurrency(totalSaved, code: homeCurrency),
+                                subtitle: savingsGoals.count == 1 ? "1 goal" : "\(savingsGoals.count) goals",
+                                tint: AppColor.sage
+                            ) {
+                                showingSavings = true
                             }
-                            .padding(.horizontal, 4)
 
-                            if savingsGoals.isEmpty {
-                                emptyRow("No savings goals yet") {
-                                    activeSheet = .newGoal
-                                }
-                            } else {
-                                ForEach(savingsGoals) { goal in
-                                    SavingsGoalCard(
-                                        name: goal.name,
-                                        currentAmount: goal.currentAmount,
-                                        targetAmount: goal.targetAmount,
-                                        targetDate: goal.targetDate,
-                                        autoAllocateAmount: goal.autoAllocateAmount,
-                                        surplusSharePercent: surplusAutoSaveEnabled ? goal.surplusSharePercent : 0,
-                                        isReached: goal.isReached,
-                                        homeCurrency: homeCurrency,
-                                        onAdd: {
-                                            contributingGoal = goal
-                                        },
-                                        onTap: {
-                                            selectedGoal = goal
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        if !recurringExpenses.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("RECURRING")
-                                    .font(.appSectionHeader)
-                                    .tracking(0.8)
-                                    .foregroundStyle(AppColor.inkTertiary)
-                                    .padding(.horizontal, 4)
-
-                                ForEach(recurringExpenses) { expense in
-                                    RecurringExpenseRow(
-                                        expense: expense,
-                                        homeCurrency: homeCurrency,
-                                        onToggleActive: {
-                                            expense.isActive.toggle()
-                                            expense.updatedAt = Date()
-                                            try? modelContext.save()
-                                        },
-                                        onDelete: {
-                                            modelContext.delete(expense)
-                                            try? modelContext.save()
-                                        }
-                                    )
-                                }
+                            compactShortcutButton(
+                                icon: "arrow.triangle.2.circlepath",
+                                title: "Recurring",
+                                value: "\(BudgetCalculations.compactCurrency(activeRecurringMonthlyEstimate, code: homeCurrency))/mo",
+                                subtitle: "\(recurringExpenses.filter(\.isActive).count) active",
+                                tint: AppColor.inkPrimary
+                            ) {
+                                showingRecurring = true
                             }
                         }
                     }
@@ -394,6 +440,8 @@ struct BudgetView: View {
                     AddGoalSheet(homeCurrency: homeCurrency)
                 case .surplusSplit:
                     SurplusSplitSheet()
+                case .budgetSettings:
+                    BudgetSettingsSheet()
                 }
             }
             .sheet(item: $editingRule) { rule in
@@ -413,19 +461,99 @@ struct BudgetView: View {
                     paceFraction: paceFraction
                 )
             }
-            .sheet(item: $contributingGoal) { goal in
-                AddContributionSheet(goal: goal, homeCurrency: homeCurrency)
-            }
-            .sheet(item: $selectedGoal) { goal in
-                SavingsGoalDetailSheet(goal: goal, homeCurrency: homeCurrency)
-            }
             .navigationDestination(isPresented: $showingCategories) {
                 CategoryBudgetsView(
                     period: activePeriod,
                     homeCurrency: homeCurrency
                 )
             }
+            .navigationDestination(isPresented: $showingHistory) {
+                BudgetHistoryView { selectedOffset in
+                    periodOffset = min(0, selectedOffset)
+                }
+            }
+            .navigationDestination(isPresented: $showingReview) {
+                ReviewInboxView()
+            }
+            .navigationDestination(isPresented: $showingSavings) {
+                SavingsGoalsView()
+            }
+            .navigationDestination(isPresented: $showingRecurring) {
+                RecurringExpensesView()
+            }
         }
+    }
+
+    private var weeklyWinRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sparkles")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AppColor.sage)
+
+            Text(weeklyWinText ?? "Weekly win")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(weeklyWinText != nil ? AppColor.inkPrimary : AppColor.inkTertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(AppColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+        )
+    }
+
+    private func compactShortcutButton(
+        icon: String,
+        title: String,
+        value: String,
+        subtitle: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(AppColor.inset)
+                            .frame(width: 32, height: 32)
+                        Image(systemName: icon)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(tint)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppColor.inkTertiary)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.appMerchant)
+                        .foregroundStyle(AppColor.inkPrimary)
+                    Text(value)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(AppColor.inkPrimary)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(AppColor.inkSecondary)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                    .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private func recentTransactions(for categoryID: UUID?) -> [Transaction] {
@@ -440,11 +568,43 @@ struct BudgetView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text("Budget")
+            Text("Home")
                 .font(.appScreenTitle)
                 .foregroundStyle(AppColor.inkPrimary)
 
             Spacer()
+
+            Button {
+                showingHistory = true
+            } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(AppColor.inkPrimary)
+                    .frame(width: 42, height: 42)
+                    .background(AppColor.surface, in: Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Budget history")
+
+            Button {
+                activeSheet = .budgetSettings
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(AppColor.inkPrimary)
+                    .frame(width: 42, height: 42)
+                    .background(AppColor.surface, in: Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Budget settings")
 
             Menu {
                 Button("Add Expense", systemImage: "plus.circle") {

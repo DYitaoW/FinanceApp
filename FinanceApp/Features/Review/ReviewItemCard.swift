@@ -7,6 +7,19 @@ struct ReviewItemCard: View {
     let duplicateTarget: Transaction?
     let modelContainer: ModelContainer
 
+    @Query(sort: \Category.sortOrder)
+    private var categories: [Category]
+
+    @State private var didInitFields: Bool = false
+    @State private var editedMerchant: String = ""
+    @State private var editedAmountText: String = ""
+    @State private var editedDirection: TransactionDirection = .purchase
+    @State private var editedCategoryName: String = "Other"
+
+    private let editableDirections: [TransactionDirection] = [
+        .purchase, .refund, .income, .cardPayment, .transfer, .declined
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -18,10 +31,10 @@ struct ReviewItemCard: View {
                     }
                 }
                 .font(.appPill)
-                .foregroundStyle(AppColor.terracotta)
+                .foregroundStyle(AppColor.budgetOrange)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(AppColor.terracottaTint, in: Capsule())
+                .background(AppColor.budgetOrangeTint, in: Capsule())
 
                 Spacer()
 
@@ -32,6 +45,14 @@ struct ReviewItemCard: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(AppColor.sageTint, in: Capsule())
+                } else if let tx = item.transaction, tx.confidenceScore > 0 {
+                    Text("\(Int(tx.confidenceScore * 100))% Confidence")
+                        .font(.appPill)
+                        .monospacedDigit()
+                        .foregroundStyle(tx.confidenceScore >= 0.80 ? AppColor.sage : AppColor.budgetOrange)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(tx.confidenceScore >= 0.80 ? AppColor.sageTint : AppColor.budgetOrangeTint, in: Capsule())
                 }
             }
 
@@ -42,10 +63,10 @@ struct ReviewItemCard: View {
                     transactionComparisonBlock(label: "EXISTING MATCH", transaction: duplicateTarget)
 
                     actionButtons(
-                        primary: "Ignore Duplicate",
-                        secondary: "Keep Both",
-                        onPrimary: { await run { try await $0.mergeDuplicate(reviewItemID: item.id) } },
-                        onSecondary: { await run { try await $0.keepBothDuplicates(reviewItemID: item.id) } }
+                        primary: "Keep Both",
+                        secondary: "Ignore Duplicate",
+                        onPrimary: { await run { try await $0.keepBothDuplicates(reviewItemID: item.id) } },
+                        onSecondary: { await run { try await $0.mergeDuplicate(reviewItemID: item.id) } }
                     )
                 } else {
                     if let raw = tx.sourceEvents?.first?.combinedDisplayText {
@@ -57,26 +78,104 @@ struct ReviewItemCard: View {
                             .background(AppColor.inset, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
                     }
 
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(tx.cleanMerchant)
-                                .font(.appMerchant)
-                                .foregroundStyle(AppColor.inkPrimary)
-                            Text(tx.direction.displayName)
+                    // Editable fields before approving
+                    VStack(spacing: 0) {
+                        HStack(spacing: 8) {
+                            Text("Name")
                                 .font(.caption)
                                 .foregroundStyle(AppColor.inkSecondary)
+                            TextField("Merchant", text: $editedMerchant)
+                                .font(.footnote.weight(.medium))
+                                .multilineTextAlignment(.trailing)
+                                .foregroundStyle(AppColor.inkPrimary)
+                                .autocorrectionDisabled()
                         }
-                        Spacer()
-                        Text(signedAmount(for: tx))
-                            .font(.appCardAmount)
-                            .monospacedDigit()
-                            .foregroundStyle(amountColor(for: tx))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 40)
+
+                        Divider().overlay(AppColor.hairline)
+
+                        HStack(spacing: 8) {
+                            Text("Amount")
+                                .font(.caption)
+                                .foregroundStyle(AppColor.inkSecondary)
+                            Spacer()
+                            Text(BudgetCalculations.currencySymbol(for: tx.currencyCode))
+                                .font(.caption)
+                                .foregroundStyle(AppColor.inkTertiary)
+                            TextField("0.00", text: $editedAmountText)
+                                .keyboardType(.decimalPad)
+                                .font(.footnote.weight(.semibold))
+                                .monospacedDigit()
+                                .multilineTextAlignment(.trailing)
+                                .foregroundStyle(amountColor(for: editedDirection))
+                                .frame(minWidth: 80)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 40)
+
+                        Divider().overlay(AppColor.hairline)
+
+                        HStack(spacing: 8) {
+                            Text("Type")
+                                .font(.caption)
+                                .foregroundStyle(AppColor.inkSecondary)
+                            Spacer()
+                            Picker("Type", selection: $editedDirection) {
+                                ForEach(editableDirections, id: \.self) { dir in
+                                    Text(dir.displayName).tag(dir)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(AppColor.inkPrimary)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 40)
+
+                        if !categories.isEmpty {
+                            Divider().overlay(AppColor.hairline)
+
+                            HStack(spacing: 8) {
+                                Text("Category")
+                                    .font(.caption)
+                                    .foregroundStyle(AppColor.inkSecondary)
+                                Spacer()
+                                Picker("Category", selection: $editedCategoryName) {
+                                    ForEach(categories) { category in
+                                        Text(category.name).tag(category.name)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .tint(AppColor.inkPrimary)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 40)
+                        }
+                    }
+                    .background(AppColor.inset.opacity(0.6), in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
+
+                    if let detail = item.detailMessage, !detail.isEmpty {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(AppColor.inkSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
                     actionButtons(
                         primary: "Approve",
                         secondary: "Ignore",
-                        onPrimary: { await run { try await $0.confirmReviewItem(id: item.id) } },
+                        onPrimary: {
+                            let parsedAmount = DecimalParser.parseExactDecimal(editedAmountText)
+                            await run {
+                                try await $0.confirmReviewItem(
+                                    id: item.id,
+                                    editedMerchant: editedMerchant,
+                                    editedAmount: parsedAmount,
+                                    editedDirection: editedDirection,
+                                    editedCategoryName: editedCategoryName
+                                )
+                            }
+                        },
                         onSecondary: { await run { try await $0.discardReviewItem(id: item.id) } }
                     )
                 }
@@ -88,6 +187,14 @@ struct ReviewItemCard: View {
             RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
                 .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
         )
+        .onAppear {
+            guard !didInitFields, let tx = item.transaction else { return }
+            editedMerchant = tx.cleanMerchant
+            editedAmountText = tx.amount > 0 ? NSDecimalNumber(decimal: tx.amount).stringValue : ""
+            editedDirection = tx.direction == .nonTransaction ? .purchase : tx.direction
+            editedCategoryName = tx.category?.name ?? "Other"
+            didInitFields = true
+        }
     }
 
     private func transactionComparisonBlock(label: String, transaction: Transaction) -> some View {
@@ -96,7 +203,7 @@ struct ReviewItemCard: View {
                 Text(label)
                     .font(.appSectionHeader)
                     .tracking(0.8)
-                    .foregroundStyle(label == "NEW" ? AppColor.terracotta : AppColor.sage)
+                    .foregroundStyle(label == "NEW" ? AppColor.budgetOrange : AppColor.sage)
 
                 Spacer()
 
@@ -170,6 +277,12 @@ struct ReviewItemCard: View {
         if tx.isExcludedFromTotals { return AppColor.inkTertiary }
         if tx.direction == .purchase { return AppColor.budgetRed }
         return AppColor.inkPrimary
+    }
+
+    private func amountColor(for direction: TransactionDirection) -> Color {
+        if direction == .refund || direction == .income { return AppColor.refund }
+        if direction == .purchase { return AppColor.budgetRed }
+        return AppColor.inkSecondary
     }
 
     private func actionButtons(

@@ -2,25 +2,16 @@ import Foundation
 import SwiftData
 import SwiftUI
 
-/// Combined Settings, Capture Sources, Setup, and Diagnostics tab.
-/// See `docs/pages/settings.md` for planned sub-pages.
+/// Clean, grouped Settings hub linking to Capture Setup, Merchant Rules,
+/// local Backup & Export, Currency preferences, and Developer Tools.
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
 
-    @Query(sort: \RawCaptureEvent.receivedAt, order: .reverse)
-    private var allEvents: [RawCaptureEvent]
+    @Query private var allEvents: [RawCaptureEvent]
+    @Query private var merchantAliases: [MerchantAlias]
+    @Query private var transactions: [Transaction]
 
     @State private var statusMessage: String?
-
-    private var filteredEvents: [RawCaptureEvent] {
-        allEvents.filter { $0.processingStatus == .filteredOut }
-    }
-
-    private var hasRedactedPreviews: Bool {
-        allEvents.contains {
-            $0.processingStatus == .needsReview && ($0.filterReason?.contains("preview") == true)
-        }
-    }
 
     var body: some View {
         NavigationStack {
@@ -30,34 +21,87 @@ struct SettingsView: View {
                         .font(.appScreenTitle)
                         .foregroundStyle(AppColor.inkPrimary)
 
-                    if hasRedactedPreviews {
-                        redactedWarningBanner
+                    // Capture Section
+                    settingsSection("CAPTURE") {
+                        NavigationLink {
+                            CaptureSetupView()
+                        } label: {
+                            settingsRow(
+                                icon: "bolt.badge.checkmark",
+                                title: "Capture Sources",
+                                subtitle: "Alerts & Apple Pay setup",
+                                trailing: "\(allEvents.count)",
+                                tint: AppColor.sage
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
 
-                    sourcesCard
+                    // Merchants & Local Data Section
+                    settingsSection("MERCHANTS & DATA") {
+                        NavigationLink {
+                            MerchantRulesView()
+                        } label: {
+                            settingsRow(
+                                icon: "storefront",
+                                title: "Merchant Rules",
+                                subtitle: "Add or remove learned rules",
+                                trailing: "\(merchantAliases.count)",
+                                tint: AppColor.inkPrimary
+                            )
+                        }
+                        .buttonStyle(.plain)
 
-                    AIDiagnosticCard()
+                        Divider().overlay(AppColor.hairline).padding(.leading, 62)
 
-                    ShortcutsSetupCard()
+                        NavigationLink {
+                            DataBackupView()
+                        } label: {
+                            settingsRow(
+                                icon: "externaldrive",
+                                title: "Backup & Export",
+                                subtitle: "Save, CSV export, restore",
+                                trailing: "\(transactions.count)",
+                                tint: AppColor.inkPrimary
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
 
+                    // Currency Preferences
                     CurrencySettingsCard(
                         modelContainer: modelContext.container,
                         statusMessage: $statusMessage
                     )
 
-                    MockNotificationCard()
-
-                    TestCaptureSimulatorCard(
-                        modelContainer: modelContext.container,
-                        statusMessage: $statusMessage
-                    )
-
-                    FilteredOutLogView(
-                        events: filteredEvents,
-                        modelContainer: modelContext.container
-                    ) { message in
-                        statusMessage = message
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppColor.sage)
+                            .padding(.horizontal, 4)
                     }
+
+                    // Developer / Testing Submenu
+                    settingsSection("DEVELOPER") {
+                        NavigationLink {
+                            DeveloperToolsView()
+                        } label: {
+                            settingsRow(
+                                icon: "wrench.and.screwdriver",
+                                title: "Developer Tools",
+                                subtitle: "Mock alerts, tester & diagnostics",
+                                trailing: nil,
+                                tint: AppColor.inkSecondary
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Text("Kandy · Stored on this device")
+                        .font(.caption2)
+                        .foregroundStyle(AppColor.inkTertiary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(AppMetrics.screenMargin)
@@ -68,41 +112,70 @@ struct SettingsView: View {
         }
     }
 
-    private var redactedWarningBanner: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Hidden previews")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(AppColor.terracotta)
-            Text("Enable Show Previews for bank alerts.")
-                .font(.caption)
-                .foregroundStyle(AppColor.inkSecondary)
+    private func settingsSection<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.appSectionHeader)
+                .tracking(0.8)
+                .foregroundStyle(AppColor.inkTertiary)
+                .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                content()
+            }
+            .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                    .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+            )
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(AppColor.terracottaTint, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
     }
 
-    private var sourcesCard: some View {
-        VStack(spacing: 0) {
-            row(for: .notification, title: "Notifications", subtitle: "Bank, Wallet, Mail & Messages")
-            Divider().overlay(AppColor.hairline)
-            row(for: .wallet, title: "Apple Pay", subtitle: "Wallet tap trigger")
-        }
-        .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
-                .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
-        )
-    }
+    private func settingsRow(
+        icon: String,
+        title: String,
+        subtitle: String,
+        trailing: String?,
+        tint: Color
+    ) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(AppColor.inset)
+                    .frame(width: 36, height: 36)
+                Image(systemName: icon)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(tint)
+            }
 
-    private func row(for type: CaptureSourceType, title: String, subtitle: String) -> some View {
-        let matching = allEvents.filter { $0.sourceType == type }
-        return SourceStatusRow(
-            title: title,
-            subtitle: subtitle,
-            eventCount: matching.count,
-            latestDate: matching.first?.receivedAt
-        )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.appMerchant)
+                    .foregroundStyle(AppColor.inkPrimary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(AppColor.inkSecondary)
+            }
+
+            Spacer()
+
+            if let trailing {
+                Text(trailing)
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(AppColor.inkTertiary)
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(AppColor.inkTertiary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 }
 
