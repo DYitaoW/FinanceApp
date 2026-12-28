@@ -96,7 +96,7 @@ struct TestCaptureSimulatorCard: View {
 
     private func simulate(_ payload: CapturePayload) async {
         let coordinator = IngestionCoordinator(modelContainer: modelContainer)
-        let result = await coordinator.ingest(payload)
+        let result = await coordinator.ingest(payload, allowOnDeviceAI: AppPreferences.isAIFeaturesEnabled)
         statusMessage = result.message
     }
 

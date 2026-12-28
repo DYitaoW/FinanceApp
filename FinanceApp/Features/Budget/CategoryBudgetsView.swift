@@ -30,6 +30,8 @@ struct CategoryBudgetsView: View {
         }
     }
 
+    @Environment(\.modelContext) private var modelContext
+
     let period: BudgetCalculations.BudgetPeriod
     let homeCurrency: String
 
@@ -55,6 +57,15 @@ struct CategoryBudgetsView: View {
 
     private var overallRule: BudgetRule? {
         budgetRules.first(where: \.isOverallCap)
+    }
+
+    private var nonOtherAllocated: Decimal {
+        BudgetCalculations.nonOtherAllocatedTotal(rules: budgetRules)
+    }
+
+    private var allocationOverage: Decimal {
+        guard let cap = overallRule?.monthlyLimit, cap > 0, nonOtherAllocated > cap else { return .zero }
+        return nonOtherAllocated - cap
     }
 
     private var billsRule: BudgetRule? {
@@ -263,6 +274,32 @@ struct CategoryBudgetsView: View {
                         isHeadlineOver: paydaySnapshot?.isOver,
                         subtext: heroSubtext
                     )
+
+                    if allocationOverage > 0 {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Categories total \(BudgetCalculations.compactCurrency(nonOtherAllocated, code: homeCurrency)) (\(BudgetCalculations.compactCurrency(allocationOverage, code: homeCurrency)) over budget). Lower a category or raise your overall budget.")
+                                .font(.caption)
+                                .foregroundStyle(AppColor.inkPrimary)
+
+                            Button("Set Budget to \(BudgetCalculations.compactCurrency(nonOtherAllocated, code: homeCurrency))") {
+                                if let overallRule {
+                                    overallRule.monthlyLimit = nonOtherAllocated
+                                    overallRule.updatedAt = Date()
+                                    BudgetCalculations.reconcileOtherBudget(overallCap: nonOtherAllocated, rules: budgetRules)
+                                    try? modelContext.save()
+                                }
+                            }
+                            .font(.appPill)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(AppColor.budgetOrange, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppColor.budgetOrangeTint, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                    }
 
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {

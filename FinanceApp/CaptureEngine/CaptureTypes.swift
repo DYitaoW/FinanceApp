@@ -100,8 +100,37 @@ nonisolated enum AppPreferences {
     static let pinnedCategoryIDsKey = "app.preferences.pinnedCategoryIDs"
     static let pacingEnabledKey = "app.preferences.pacingEnabled"
     static let pacingModeKey = "app.preferences.pacingMode"
+    static let insightsPaceReferenceKey = "app.preferences.insightsPaceReference"
+    static let insightsTimeframeKey = "app.preferences.insightsTimeframe"
+    static let aiFeaturesEnabledKey = "app.preferences.aiFeaturesEnabled"
+    static let aiCheckedTransactionIDsKey = "app.preferences.aiCheckedTransactionIDs"
     static let surplusAutoSaveEnabledKey = "app.preferences.surplusAutoSaveEnabled"
+    static let surplusGoalAmountKey = "app.preferences.surplusGoalAmount"
     static let lastSurplusProcessedMonthKey = "app.preferences.lastSurplusProcessedMonth"
+    static let faceIDEnabledKey = "app.preferences.faceIDEnabled"
+
+    static var isAIFeaturesEnabled: Bool {
+        if UserDefaults.standard.object(forKey: aiFeaturesEnabledKey) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: aiFeaturesEnabledKey)
+    }
+
+    static func aiCheckedTransactionIDs() -> Set<String> {
+        let raw = UserDefaults.standard.string(forKey: aiCheckedTransactionIDsKey) ?? ""
+        return Set(raw.split(separator: ",").map(String.init).filter { !$0.isEmpty })
+    }
+
+    static func markTransactionAIChecked(_ id: UUID) {
+        var ids = Array(aiCheckedTransactionIDs())
+        let key = id.uuidString
+        guard !ids.contains(key) else { return }
+        ids.append(key)
+        if ids.count > 500 {
+            ids = Array(ids.suffix(500))
+        }
+        UserDefaults.standard.set(ids.joined(separator: ","), forKey: aiCheckedTransactionIDsKey)
+    }
 
     static func unlockedMonthKeys() -> Set<String> {
         let raw = UserDefaults.standard.string(forKey: unlockedMonthsKey) ?? ""

@@ -192,7 +192,12 @@ struct ReviewItemCard: View {
             editedMerchant = tx.cleanMerchant
             editedAmountText = tx.amount > 0 ? NSDecimalNumber(decimal: tx.amount).stringValue : ""
             editedDirection = tx.direction == .nonTransaction ? .purchase : tx.direction
-            editedCategoryName = tx.category?.name ?? "Other"
+            let preferredCategory = tx.category?.name ?? "Other"
+            if categories.contains(where: { $0.name == preferredCategory }) {
+                editedCategoryName = preferredCategory
+            } else {
+                editedCategoryName = categories.first?.name ?? "Other"
+            }
             didInitFields = true
         }
     }

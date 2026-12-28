@@ -6,6 +6,7 @@ import SwiftUI
 struct SavingsGoalsView: View {
     @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
     @AppStorage(AppPreferences.surplusAutoSaveEnabledKey) private var surplusAutoSaveEnabled: Bool = false
+    @AppStorage(AppPreferences.surplusGoalAmountKey) private var surplusGoalRaw: String = ""
 
     @Query(sort: \SavingsGoal.sortOrder)
     private var savingsGoals: [SavingsGoal]
@@ -76,9 +77,17 @@ struct SavingsGoalsView: View {
                             barHeight: 10
                         )
                     }
+
+                    if let surplusGoal = DecimalParser.parseExactDecimal(surplusGoalRaw), surplusGoal > 0 {
+                        Text("Monthly surplus goal: \(BudgetCalculations.compactCurrency(surplusGoal, code: homeCurrency))/mo")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(AppColor.inkSecondary)
+                    }
                 }
                 .padding(AppMetrics.heroPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(height: AppMetrics.heroHeight)
                 .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
@@ -118,6 +127,7 @@ struct SavingsGoalsView: View {
                                 autoAllocateAmount: goal.autoAllocateAmount,
                                 surplusSharePercent: surplusAutoSaveEnabled ? goal.surplusSharePercent : 0,
                                 isReached: goal.isReached,
+                                contributions: goal.contributions ?? [],
                                 homeCurrency: homeCurrency,
                                 onAdd: { contributingGoal = goal },
                                 onTap: { selectedGoal = goal }

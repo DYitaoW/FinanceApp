@@ -96,6 +96,7 @@ public enum AppMetrics {
     public static let screenMargin: CGFloat = 20
     public static let cardPadding: CGFloat = 16
     public static let heroPadding: CGFloat = 20
+    public static let heroHeight: CGFloat = 200
     public static let cardRadius: CGFloat = 16
     public static let insetRadius: CGFloat = 10
     public static let buttonRadius: CGFloat = 12

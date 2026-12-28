@@ -5,6 +5,8 @@ import SwiftUI
 struct LedgerView: View {
     @Environment(\.modelContext) private var modelContext
 
+    @Binding var focusedDay: Date?
+
     @Query(sort: \Transaction.occurredAt, order: .reverse)
     private var allTransactions: [Transaction]
 
@@ -15,6 +17,11 @@ struct LedgerView: View {
     @State private var monthOffset: Int = 0
     @State private var selectedFilter: TransactionFilter = .all
     @State private var searchText: String = ""
+    @State private var highlightedDay: Date?
+
+    init(focusedDay: Binding<Date?> = .constant(nil)) {
+        _focusedDay = focusedDay
+    }
 
     private var activePeriod: BudgetCalculations.BudgetPeriod {
         BudgetCalculations.currentCalendarPeriod(monthOffset: monthOffset)
@@ -71,51 +78,75 @@ struct LedgerView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 header
-                    .padding(.horizontal, AppMetrics.screenMargin)
-                    .padding(.top, 8)
-                    .padding(.bottom, 12)
-                    .background(AppColor.canvas)
 
-                List {
+                ScrollViewReader { scrollProxy in
+                    List {
                     summaryCard
-                        .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 12, trailing: AppMetrics.screenMargin))
+                        .listRowInsets(EdgeInsets(top: AppMetrics.screenMargin, leading: AppMetrics.screenMargin, bottom: 10, trailing: AppMetrics.screenMargin))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
 
                     if !openReviews.isEmpty {
-                        reviewRow
-                            .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 12, trailing: AppMetrics.screenMargin))
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
+                        NavigationLink {
+                            ReviewInboxView()
+                        } label: {
+                            NeedsReviewBanner(count: openReviews.count)
+                        }
+                        .navigationLinkIndicatorVisibility(.hidden)
+                        .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 10, trailing: AppMetrics.screenMargin))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                     }
 
                     TransactionFilterBar(selection: $selectedFilter, searchText: $searchText)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
 
                     if groupedByDay.isEmpty {
                         emptyState
-                            .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 16, trailing: AppMetrics.screenMargin))
+                            .listRowInsets(EdgeInsets(top: 4, leading: AppMetrics.screenMargin, bottom: 16, trailing: AppMetrics.screenMargin))
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                     } else {
                         ForEach(groupedByDay, id: \.day) { section in
                             Section {
-                                ForEach(section.items) { tx in
+                                ForEach(Array(section.items.enumerated()), id: \.element.id) { idx, tx in
+                                    let isFirst = (idx == 0)
+                                    let isLast = (idx == section.items.count - 1)
+                                    let shape = UnevenRoundedRectangle(
+                                        topLeadingRadius: isFirst ? AppMetrics.cardRadius : 0,
+                                        bottomLeadingRadius: isLast ? AppMetrics.cardRadius : 0,
+                                        bottomTrailingRadius: isLast ? AppMetrics.cardRadius : 0,
+                                        topTrailingRadius: isFirst ? AppMetrics.cardRadius : 0,
+                                        style: .continuous
+                                    )
+
                                     NavigationLink {
                                         TransactionDetailView(transaction: tx)
                                     } label: {
-                                        LedgerRowView(transaction: tx)
+                                        VStack(spacing: 0) {
+                                            LedgerRowView(transaction: tx)
+                                            if !isLast {
+                                                Divider()
+                                                    .overlay(AppColor.hairline)
+                                                    .padding(.leading, 62)
+                                            }
+                                        }
                                     }
                                     .navigationLinkIndicatorVisibility(.hidden)
                                     .buttonStyle(.plain)
-                                    .background(AppColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .background(AppColor.surface, in: shape)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                                        shape.stroke(AppColor.hairline, lineWidth: isFirst && isLast ? AppMetrics.hairlineWidth : 0)
                                     )
-                                    .listRowInsets(EdgeInsets(top: 3, leading: AppMetrics.screenMargin, bottom: 3, trailing: AppMetrics.screenMargin))
+                                    .listRowInsets(EdgeInsets(
+                                        top: 0,
+                                        leading: AppMetrics.screenMargin,
+                                        bottom: isLast ? 10 : 0,
+                                        trailing: AppMetrics.screenMargin
+                                    ))
                                     .listRowSeparator(.hidden)
                                     .listRowBackground(Color.clear)
                                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -128,48 +159,84 @@ struct LedgerView: View {
                                     }
                                 }
                             } header: {
-                                Text(dayLabel(section.day))
-                                    .font(.appSectionHeader)
-                                    .tracking(0.8)
-                                    .foregroundStyle(AppColor.inkTertiary)
-                                    .padding(.horizontal, AppMetrics.screenMargin - 16)
+                                let isHighlighted = highlightedDay.map { Calendar.current.isDate($0, inSameDayAs: section.day) } ?? false
+                                HStack {
+                                    Text(dayLabel(section.day))
+                                        .font(.appSectionHeader)
+                                        .tracking(0.8)
+                                        .foregroundStyle(isHighlighted ? AppColor.todaySpend : AppColor.inkTertiary)
+                                    Spacer()
+                                }
+                                .padding(.leading, AppMetrics.screenMargin + 4)
+                                .padding(.trailing, AppMetrics.screenMargin)
+                                .padding(.top, 6)
+                                .padding(.bottom, 4)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(isHighlighted ? AppColor.todaySpend.opacity(0.08) : AppColor.canvas)
+                                .listRowInsets(EdgeInsets())
+                                .id(section.day)
                             }
                         }
                     }
                 }
                 .listStyle(.plain)
+                .listSectionSpacing(0)
+                .environment(\.defaultMinListHeaderHeight, 0)
                 .scrollContentBackground(.hidden)
                 .background(AppColor.canvas)
+                .onAppear {
+                    handleFocusedDay(scrollProxy: scrollProxy)
+                }
+                .onChange(of: focusedDay) { _, _ in
+                    handleFocusedDay(scrollProxy: scrollProxy)
+                }
+                }
             }
             .background(AppColor.canvas)
             .toolbar(.hidden, for: .navigationBar)
         }
     }
 
+    private func handleFocusedDay(scrollProxy: ScrollViewProxy) {
+        guard let targetDate = focusedDay else { return }
+        let cal = Calendar.current
+        let targetDay = cal.startOfDay(for: targetDate)
+        let currentMonthStart = BudgetCalculations.monthStart(for: Date(), calendar: cal)
+        let targetMonthStart = BudgetCalculations.monthStart(for: targetDay, calendar: cal)
+        let monthDiff = cal.dateComponents([.month], from: currentMonthStart, to: targetMonthStart).month ?? 0
+
+        monthOffset = min(0, monthDiff)
+        selectedFilter = .all
+        searchText = ""
+        highlightedDay = targetDay
+        focusedDay = nil
+
+        Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            withAnimation(.easeInOut(duration: 0.3)) {
+                scrollProxy.scrollTo(targetDay, anchor: .top)
+            }
+            try? await Task.sleep(for: .seconds(1.8))
+            withAnimation(.easeOut(duration: 0.35)) {
+                if highlightedDay == targetDay {
+                    highlightedDay = nil
+                }
+            }
+        }
+    }
+
     private var header: some View {
-        HStack {
-            Text("Transactions")
-                .font(.appScreenTitle)
-                .foregroundStyle(AppColor.inkPrimary)
-
-            Spacer()
-
+        TabHeaderView("Transactions") {
             NavigationLink {
                 LedgerHistoryView()
             } label: {
-                Label("History", systemImage: "clock.arrow.circlepath")
-                    .font(.appPill)
-                    .foregroundStyle(AppColor.inkPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(AppColor.surface, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
-                    )
+                TabHeaderIcon(systemName: "clock.arrow.circlepath")
             }
             .navigationLinkIndicatorVisibility(.hidden)
             .buttonStyle(.plain)
+            .accessibilityLabel("Transaction history")
+
+            TabHeaderSettingsButton()
         }
     }
 
@@ -192,21 +259,21 @@ struct LedgerView: View {
             }
 
             Text(formatCurrency(monthlySummary.total, code: homeCurrency))
-                .font(.appDisplay(40))
+                .font(.appDisplay(38))
                 .monospacedDigit()
                 .foregroundStyle(AppColor.inkPrimary)
 
-            HStack(spacing: 10) {
+            Spacer(minLength: 0)
+
+            HStack(spacing: 8) {
                 if activePeriod.isCurrent {
                     Text("Today: \(formatCurrency(spentToday, code: homeCurrency))")
                         .font(.footnote.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(AppColor.inkPrimary)
-
-                    Text("·")
-                        .font(.footnote)
-                        .foregroundStyle(AppColor.inkTertiary)
                 }
+
+                Spacer(minLength: 8)
 
                 Text(currentMonthTransactions.count == 1 ? "1 Transaction Found" : "\(currentMonthTransactions.count) Transactions Found")
                     .font(.footnote)
@@ -222,45 +289,14 @@ struct LedgerView: View {
             .minimumScaleFactor(0.8)
             .padding(.top, 2)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(AppMetrics.heroPadding)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: AppMetrics.heroHeight)
         .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
                 .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
         )
-    }
-
-    private var reviewRow: some View {
-        NavigationLink {
-            ReviewInboxView()
-        } label: {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(AppColor.budgetOrange)
-                    .frame(width: 8, height: 8)
-                Text("\(openReviews.count) need review")
-                    .font(.appMerchant)
-                    .foregroundStyle(AppColor.inkPrimary)
-                Spacer()
-                Text("Review")
-                    .font(.appPill)
-                    .foregroundStyle(AppColor.budgetOrange)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(AppColor.budgetOrangeTint, in: Capsule())
-            }
-            .padding(.horizontal, AppMetrics.cardPadding)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
-                    .stroke(AppColor.budgetOrange.opacity(0.35), lineWidth: AppMetrics.hairlineWidth)
-            )
-        }
-        .navigationLinkIndicatorVisibility(.hidden)
-        .buttonStyle(.plain)
     }
 
     private var emptyState: some View {

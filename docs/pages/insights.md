@@ -1,8 +1,22 @@
 # Insights Page — Guide & Feature Ideas
 
-> **Status:** Placeholder tab only — do not build until Phase 1 capture accuracy is solid.  
-> **Tab Position:** 3rd tab (`Transactions` · `Budget` · **`Insights`** · `Settings`)  
+> **Status:** Core Insights v1 implemented (`Features/Insights/`). On-device AI Q&A assistant & deals still planned.  
+> **Tab Position:** 2nd tab (`Home` · **`Insights`** · `Transactions` · `Settings`)  
 > **Design Tone:** Serene, scannable, insightful — zero noisy feeds or spam.
+
+## Implemented (v1)
+- **`InsightsTimeframePicker.swift`:** Shared `Weekly · Monthly · Quarterly · Yearly` segmented toggle placed inside the scrollable content below the hero card on **Insights** (and below the period switcher on **`MonthlyPaceDetailView`** and **`CategorySpendDetailView`**). Persists last choice via `AppPreferences.insightsTimeframeKey` (defaults to **`Monthly`**).
+- **`InsightsHeroCard.swift`:** Shared `InlineMonthSwitcher` (`‹  Period  ›`), total spent, daily average, purchase count, period-over-period delta pill, and the **Quick Insight / Recap** line moved from Home.
+- **`CumulativeSpendChartCard.swift`:** Swift Charts area/line chart tracking cumulative monthly spend against the chosen pace reference (`Budget Pace`, `Previous Month`, `Average Monthly`, or `No Reference`). Tapping opens **`MonthlyPaceDetailView.swift`**.
+- **`DailySpendChartCard.swift`:** Scrubbable Swift Charts `BarMark` graph (fixed-width rounded bars with daily average line, today in `AppColor.todaySpend`) living inside **`MonthlyPaceDetailView.swift`**.
+- **`MonthlyPaceDetailView.swift`:** Drill-in with month switcher, top-right pace reference settings sheet, full cumulative + daily spend charts, and `PREVIOUS MONTHS` list via `MonthlyHistoryBuilder`.
+- **`CategoryPieChartCard.swift`:** Titled **`Spending by category`** with top spend subtitle and `X% of budget spent so far` pill; supports `.compact` (`148×148pt` side-by-side overview donut on Insights) and `.expanded` (full-width donut with `0.72` inner hole, exact polar `SpatialTapGesture` hit-testing, persistent overall budget bar, and full **Category Breakdown** guide underneath inside `CategorySpendDetailView.swift`).
+- **`CategorySpendDetailView.swift`:** Drill-in showing the month switcher and full-width expanded donut chart + Category Breakdown guide.
+- **`CategoryBreakdownCard.swift`:** Ranked horizontal category bars comparing share and monthly budget limits with 4-tier threshold colors.
+- **`TopMerchantsCard.swift`:** Top 5 merchants with `Spend` / `Visits` toggle and average ticket size. Tapping any merchant opens **`MerchantInsightView.swift`**.
+- **`MerchantInsightView.swift`:** Drill-in with total spend hero (`200pt`), visits, average ticket, 6-month trend bars (`Swift Charts`), quick category rule editor (`MerchantAlias`), and matching purchases list.
+- **`InsightsRecurringCard.swift`:** Combines manual active `RecurringExpense` items with auto-detected repeating merchants (flagging price hikes `↑ $X`) and links to `RecurringExpensesView`.
+- **`InsightsCalculations.swift`:** Pure exact-`Decimal` math and recurring detection helpers.
 
 ---
 

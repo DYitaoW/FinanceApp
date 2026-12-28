@@ -20,7 +20,8 @@ nonisolated final class PersistenceController: Sendable {
             BudgetRule.self,
             SavingsGoal.self,
             SavingsContribution.self,
-            RecurringExpense.self
+            RecurringExpense.self,
+            Trip.self
         ])
 
         let config: ModelConfiguration

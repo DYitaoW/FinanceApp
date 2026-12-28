@@ -450,6 +450,68 @@ nonisolated enum BudgetCalculations {
         return results
     }
 
+    /// Sums `monthlyLimit` for all spending categories except `"Other"` (positive limits only).
+    static func nonOtherAllocatedTotal(
+        rules: [BudgetRule],
+        replacingRuleID: UUID? = nil,
+        withLimit replacement: Decimal? = nil
+    ) -> Decimal {
+        rules.reduce(Decimal.zero) { partial, rule in
+            guard !rule.isOverallCap, let name = rule.category?.name, name != "Other" else {
+                return partial
+            }
+            let value: Decimal
+            if let replacingRuleID, rule.id == replacingRuleID, let replacement {
+                value = replacement
+            } else {
+                value = rule.monthlyLimit
+            }
+            return value > 0 ? partial + value : partial
+        }
+    }
+
+    /// Reconciles the `"Other"` category budget against the overall cap:
+    /// - When non-Other category caps total `< overallCap`, allocates the remainder to `"Other"`.
+    /// - When non-Other category caps total `>= overallCap`, sets `"Other"` to `0` and returns the overage (`> 0`).
+    @MainActor
+    @discardableResult
+    static func reconcileOtherBudget(overallCap: Decimal, rules: [BudgetRule]) -> Decimal {
+        guard overallCap > 0 else { return .zero }
+        let allocated = nonOtherAllocatedTotal(rules: rules)
+        let otherRule = rules.first { !$0.isOverallCap && $0.category?.name == "Other" }
+
+        if allocated < overallCap {
+            let remainder = overallCap - allocated
+            if let otherRule {
+                otherRule.monthlyLimit = remainder
+                otherRule.updatedAt = Date()
+            }
+            return .zero
+        } else {
+            if let otherRule {
+                otherRule.monthlyLimit = .zero
+                otherRule.updatedAt = Date()
+            }
+            return max(.zero, allocated - overallCap)
+        }
+    }
+
+    /// Returns active recurring expenses due today or within `daysAhead` days, sorted soonest first.
+    static func upcomingRecurringItems(
+        expenses: [RecurringExpense],
+        limit: Int = 3,
+        daysAhead: Int = 30,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [RecurringExpense] {
+        let startOfToday = calendar.startOfDay(for: now)
+        let cutoff = calendar.date(byAdding: .day, value: max(1, daysAhead), to: startOfToday) ?? startOfToday
+        let filtered = expenses
+            .filter { $0.isActive && $0.amount > 0 && $0.nextDueDate >= startOfToday && $0.nextDueDate <= cutoff }
+            .sorted { $0.nextDueDate < $1.nextDueDate }
+        return Array(filtered.prefix(max(1, limit)))
+    }
+
     /// Totals every remaining active recurring occurrence falling inside `period` (after `now`),
     /// separating `Bills & Utilities` recurring payments from other categories so nothing is
     /// double-counted against the Bills & Utilities estimate while still factoring all recurring

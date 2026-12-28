@@ -1,6 +1,9 @@
 import CryptoKit
 import Foundation
 import SwiftData
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Serializes all capture ingestion, deduplication, and review resolution actions
 /// against SwiftData so concurrent Shortcuts bursts cannot race or double-insert.
@@ -244,9 +247,29 @@ actor IngestionCoordinator {
 
     // MARK: - Main Ingestion Pipeline
 
-    func ingest(_ payload: CapturePayload, defaultCurrency: String = AppPreferences.defaultCurrencyCode) async -> IngestionResult {
+    @MainActor
+    private static func isAppActive() -> Bool {
+        #if canImport(UIKit)
+        return UIApplication.shared.applicationState == .active
+        #else
+        return true
+        #endif
+    }
+
+    func ingest(
+        _ payload: CapturePayload,
+        defaultCurrency: String = AppPreferences.defaultCurrencyCode,
+        allowOnDeviceAI: Bool? = nil
+    ) async -> IngestionResult {
         do {
             try seedDefaultCategoriesIfNeeded()
+
+            let resolvedAllowAI: Bool
+            if let allowOnDeviceAI {
+                resolvedAllowAI = allowOnDeviceAI
+            } else {
+                resolvedAllowAI = await Self.isAppActive()
+            }
 
             let idempotencyKey = Self.makeIdempotencyKey(for: payload)
 
@@ -280,7 +303,12 @@ actor IngestionCoordinator {
             modelContext.insert(rawEvent)
             try modelContext.save()
 
-            return try await processRawEvent(rawEvent, payload: payload, defaultCurrency: defaultCurrency)
+            return try await processRawEvent(
+                rawEvent,
+                payload: payload,
+                defaultCurrency: defaultCurrency,
+                allowOnDeviceAI: resolvedAllowAI
+            )
         } catch {
             return IngestionResult(
                 rawEventID: nil,
@@ -665,12 +693,116 @@ actor IngestionCoordinator {
 
     // MARK: - Internal Processing
 
+    /// Runs on-device Apple Intelligence categorization and confidence double-checks
+    /// exclusively when the app is opened in the foreground, for captures saved quickly
+    /// in the background while avoiding Shortcuts/App Intent timeouts.
+    func enrichPendingTransactionsWithAI(limit: Int = 10) async -> Int {
+        guard AppPreferences.isAIFeaturesEnabled, FoundationModelCategorizer.isAvailable else {
+            return 0
+        }
+
+        let checkedIDs = AppPreferences.aiCheckedTransactionIDs()
+        let descriptor = FetchDescriptor<Transaction>(
+            sortBy: [SortDescriptor(\Transaction.occurredAt, order: .reverse)]
+        )
+        guard let allTransactions = try? modelContext.fetch(descriptor) else { return 0 }
+
+        var processedCount = 0
+        for tx in allTransactions where processedCount < limit {
+            guard tx.verificationState != .mergedArchive && tx.verificationState != .discarded else { continue }
+            guard !checkedIDs.contains(tx.id.uuidString) else { continue }
+
+            let primaryEvent = tx.sourceEvents?.first
+            let rawText = primaryEvent?.rawBody ?? tx.rawMerchant
+            let isStructuredWallet = (primaryEvent?.sourceType == .wallet && primaryEvent?.structuredAmount != nil)
+            let needsCategoryCheck = (tx.category?.name == "Other")
+                && tx.merchantAlias == nil
+                && (tx.direction == .purchase || tx.direction == .refund)
+            let needsConfidenceCheck = !isStructuredWallet && tx.amount > 0 && tx.verificationState != .userConfirmed
+
+            guard needsCategoryCheck || needsConfidenceCheck else {
+                AppPreferences.markTransactionAIChecked(tx.id)
+                continue
+            }
+
+            if needsCategoryCheck,
+               let aiGuess = await FoundationModelCategorizer.suggest(
+                   rawMerchant: tx.rawMerchant.isEmpty ? tx.cleanMerchant : tx.rawMerchant,
+                   amount: tx.amount,
+                   currencyCode: tx.currencyCode,
+                   contextSnippet: rawText
+               ) {
+                tx.cleanMerchant = aiGuess.cleanMerchant
+                if let resolvedCat = try? fetchCategory(named: aiGuess.categoryName) {
+                    tx.category = resolvedCat
+                }
+                tx.isCategoryAISuggested = true
+                let pattern = MerchantNormalizer.normalizedPattern(for: tx.rawMerchant)
+                if !pattern.isEmpty {
+                    let cachedAlias = MerchantAlias(
+                        normalizedPattern: pattern,
+                        displayName: aiGuess.cleanMerchant,
+                        defaultCategory: tx.category,
+                        createdByUser: false,
+                        isAISuggested: true
+                    )
+                    modelContext.insert(cachedAlias)
+                    tx.merchantAlias = cachedAlias
+                }
+                if (tx.reviewItems ?? []).filter({ $0.status == .open }).isEmpty {
+                    tx.verificationState = .needsReview
+                    let review = ReviewItem(
+                        reason: .aiCategoryCheck,
+                        detailMessage: "Category set by Apple Intelligence.",
+                        transaction: tx
+                    )
+                    modelContext.insert(review)
+                }
+            }
+
+            if needsConfidenceCheck,
+               let aiCheck = await FoundationModelConfidenceChecker.verify(
+                   cleanedText: rawText,
+                   amount: tx.amount,
+                   currencyCode: tx.currencyCode,
+                   merchant: tx.cleanMerchant,
+                   direction: tx.direction,
+                   isPending: tx.isPending
+               ) {
+                if aiCheck.score < tx.confidenceScore {
+                    tx.confidenceScore = aiCheck.score
+                    if tx.confidenceScore < 0.80 {
+                        tx.verificationState = .needsReview
+                        if (tx.reviewItems ?? []).filter({ $0.status == .open }).isEmpty {
+                            let review = ReviewItem(
+                                reason: .lowConfidence,
+                                detailMessage: "Confidence: \(Int(aiCheck.score * 100))% · \(aiCheck.reason)",
+                                transaction: tx
+                            )
+                            modelContext.insert(review)
+                        }
+                    }
+                }
+            }
+
+            tx.updatedAt = Date()
+            AppPreferences.markTransactionAIChecked(tx.id)
+            processedCount += 1
+        }
+
+        if processedCount > 0 {
+            try? modelContext.save()
+        }
+        return processedCount
+    }
+
     private func processRawEvent(
         _ rawEvent: RawCaptureEvent,
         payload: CapturePayload,
         defaultCurrency: String,
         forceBypassPreFilter: Bool = false,
-        skipAutoMerge: Bool = false
+        skipAutoMerge: Bool = false,
+        allowOnDeviceAI: Bool = false
     ) async throws -> IngestionResult {
         let cleanedText = BoilerplateStripper.clean(payload.combinedText)
 
@@ -741,7 +873,9 @@ actor IngestionCoordinator {
             cleanMerchant = catalogMatch.canonicalName ?? MerchantNormalizer.cleanDisplayName(for: rawMerchant)
             let initialCategoryName = catalogMatch.category != "Other" ? catalogMatch.category : (candidate.suggestedCategoryName ?? "Other")
 
-            if initialCategoryName == "Other",
+            if allowOnDeviceAI,
+               AppPreferences.isAIFeaturesEnabled,
+               initialCategoryName == "Other",
                (candidate.direction == .purchase || candidate.direction == .refund) {
                 if let aiGuess = await FoundationModelCategorizer.suggest(
                     rawMerchant: rawMerchant,
@@ -861,7 +995,9 @@ actor IngestionCoordinator {
             finalConfidence = min(finalConfidence, 0.45)
         }
         let isStructuredWallet = (payload.sourceType == .wallet && payload.structuredAmount != nil)
-        if !isStructuredWallet,
+        if allowOnDeviceAI,
+           AppPreferences.isAIFeaturesEnabled,
+           !isStructuredWallet,
            candidate.amount != nil,
            let aiCheck = await FoundationModelConfidenceChecker.verify(
                cleanedText: cleanedText,

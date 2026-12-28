@@ -10,6 +10,7 @@ struct SurplusSplitSheet: View {
 
     @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
     @AppStorage(AppPreferences.surplusAutoSaveEnabledKey) private var surplusEnabled: Bool = false
+    @AppStorage(AppPreferences.surplusGoalAmountKey) private var surplusGoalRaw: String = ""
 
     @Query(sort: \SavingsGoal.sortOrder)
     private var savingsGoals: [SavingsGoal]
@@ -20,7 +21,13 @@ struct SurplusSplitSheet: View {
     private var allTransactions: [Transaction]
 
     @State private var isEnabled: Bool = false
+    @State private var surplusGoalText: String = ""
     @State private var shares: [UUID: Int] = [:]
+    @FocusState private var isGoalFocused: Bool
+
+    private var parsedSurplusGoal: Decimal {
+        max(.zero, DecimalParser.parseExactDecimal(surplusGoalText) ?? .zero)
+    }
 
     private var eligibleGoals: [SavingsGoal] {
         savingsGoals.filter { !$0.isReached }
@@ -92,6 +99,49 @@ struct SurplusSplitSheet: View {
                     }
                     .padding(.horizontal, 14)
                     .frame(minHeight: 40)
+
+                    Divider().overlay(AppColor.hairline)
+
+                    HStack(spacing: 8) {
+                        Text("Monthly surplus goal")
+                            .font(.footnote)
+                            .foregroundStyle(AppColor.inkSecondary)
+                        Spacer()
+                        Text(BudgetCalculations.currencySymbol(for: homeCurrency))
+                            .font(.footnote)
+                            .foregroundStyle(AppColor.inkTertiary)
+                        TextField("None", text: $surplusGoalText)
+                            .keyboardType(.decimalPad)
+                            .font(.footnote.weight(.semibold))
+                            .monospacedDigit()
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(AppColor.inkPrimary)
+                            .focused($isGoalFocused)
+                            .autocorrectionDisabled()
+                            .frame(minWidth: 80)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 46)
+                    .contentShape(Rectangle())
+                    .onTapGesture { isGoalFocused = true }
+
+                    if parsedSurplusGoal > 0 && monthlyCap > 0 {
+                        VStack(alignment: .leading, spacing: 5) {
+                            PacingBarView(
+                                spentFraction: BudgetCalculations.ratio(projectedSurplus, of: parsedSurplusGoal),
+                                useThresholds: false,
+                                barHeight: 6
+                            )
+                            Text(projectedSurplus >= parsedSurplusGoal
+                                 ? "On track to hit \(BudgetCalculations.compactCurrency(parsedSurplusGoal, code: homeCurrency))"
+                                 : "\(BudgetCalculations.compactCurrency(parsedSurplusGoal - projectedSurplus, code: homeCurrency)) below goal")
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(projectedSurplus >= parsedSurplusGoal ? AppColor.sage : AppColor.inkTertiary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 12)
+                    }
                 }
                 .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
                 .overlay(
@@ -190,11 +240,22 @@ struct SurplusSplitSheet: View {
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 isEnabled = surplusEnabled
+                surplusGoalText = surplusGoalRaw
                 var loaded: [UUID: Int] = [:]
                 for goal in eligibleGoals {
                     loaded[goal.id] = goal.surplusSharePercent
                 }
                 shares = loaded
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        isGoalFocused = false
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(AppColor.sage)
+                }
             }
             .onChange(of: isEnabled) { _, newValue in
                 if newValue && totalPercent == 0 && eligibleGoals.count == 1, let only = eligibleGoals.first {
@@ -296,6 +357,11 @@ struct SurplusSplitSheet: View {
     private func save() {
         let wasEnabled = surplusEnabled
         surplusEnabled = isEnabled
+        if let parsed = DecimalParser.parseExactDecimal(surplusGoalText), parsed > 0 {
+            surplusGoalRaw = NSDecimalNumber(decimal: parsed).stringValue
+        } else {
+            surplusGoalRaw = ""
+        }
         if isEnabled && !wasEnabled && UserDefaults.standard.string(forKey: AppPreferences.lastSurplusProcessedMonthKey) == nil {
             let prev = BudgetCalculations.currentCalendarPeriod(monthOffset: -1)
             UserDefaults.standard.set(prev.key, forKey: AppPreferences.lastSurplusProcessedMonthKey)

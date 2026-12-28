@@ -54,6 +54,43 @@ struct DataBackupView: View {
 
                     Divider().overlay(AppColor.hairline)
 
+                    NavigationLink {
+                        StatementImportView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(AppColor.inset)
+                                    .frame(width: 36, height: 36)
+                                Image(systemName: "doc.badge.plus")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(AppColor.sage)
+                            }
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Import Statement (CSV / PDF)")
+                                    .font(.appMerchant)
+                                    .foregroundStyle(AppColor.inkPrimary)
+                                Text("Backfill bank or card statements")
+                                    .font(.caption)
+                                    .foregroundStyle(AppColor.inkSecondary)
+                            }
+
+                            Spacer()
+
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppColor.inkTertiary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .navigationLinkIndicatorVisibility(.hidden)
+                    .buttonStyle(.plain)
+
+                    Divider().overlay(AppColor.hairline)
+
                     actionRow(
                         icon: "arrow.up.doc",
                         title: "Restore from Backup",

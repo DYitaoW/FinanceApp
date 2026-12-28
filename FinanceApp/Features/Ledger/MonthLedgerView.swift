@@ -70,12 +70,12 @@ struct MonthLedgerView: View {
     var body: some View {
         List {
             summaryCard
-                .listRowInsets(EdgeInsets(top: 12, leading: AppMetrics.screenMargin, bottom: 12, trailing: AppMetrics.screenMargin))
+                .listRowInsets(EdgeInsets(top: 12, leading: AppMetrics.screenMargin, bottom: 10, trailing: AppMetrics.screenMargin))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
 
             TransactionFilterBar(selection: $selectedFilter, searchText: $searchText)
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0))
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
 
@@ -90,26 +90,47 @@ struct MonthLedgerView: View {
                         RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
                             .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
                     )
-                    .listRowInsets(EdgeInsets(top: 0, leading: AppMetrics.screenMargin, bottom: 16, trailing: AppMetrics.screenMargin))
+                    .listRowInsets(EdgeInsets(top: 4, leading: AppMetrics.screenMargin, bottom: 16, trailing: AppMetrics.screenMargin))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             } else {
                 ForEach(groupedByDay, id: \.day) { section in
                     Section {
-                        ForEach(section.items) { tx in
+                        ForEach(Array(section.items.enumerated()), id: \.element.id) { idx, tx in
+                            let isFirst = (idx == 0)
+                            let isLast = (idx == section.items.count - 1)
+                            let shape = UnevenRoundedRectangle(
+                                topLeadingRadius: isFirst ? AppMetrics.cardRadius : 0,
+                                bottomLeadingRadius: isLast ? AppMetrics.cardRadius : 0,
+                                bottomTrailingRadius: isLast ? AppMetrics.cardRadius : 0,
+                                topTrailingRadius: isFirst ? AppMetrics.cardRadius : 0,
+                                style: .continuous
+                            )
+
                             NavigationLink {
                                 TransactionDetailView(transaction: tx)
                             } label: {
-                                LedgerRowView(transaction: tx)
+                                VStack(spacing: 0) {
+                                    LedgerRowView(transaction: tx)
+                                    if !isLast {
+                                        Divider()
+                                            .overlay(AppColor.hairline)
+                                            .padding(.leading, 62)
+                                    }
+                                }
                             }
                             .navigationLinkIndicatorVisibility(.hidden)
                             .buttonStyle(.plain)
-                            .background(AppColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(AppColor.surface, in: shape)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                                shape.stroke(AppColor.hairline, lineWidth: isFirst && isLast ? AppMetrics.hairlineWidth : 0)
                             )
-                            .listRowInsets(EdgeInsets(top: 3, leading: AppMetrics.screenMargin, bottom: 3, trailing: AppMetrics.screenMargin))
+                            .listRowInsets(EdgeInsets(
+                                top: 0,
+                                leading: AppMetrics.screenMargin,
+                                bottom: isLast ? 10 : 0,
+                                trailing: AppMetrics.screenMargin
+                            ))
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -126,12 +147,19 @@ struct MonthLedgerView: View {
                             .font(.appSectionHeader)
                             .tracking(0.8)
                             .foregroundStyle(AppColor.inkTertiary)
-                            .padding(.horizontal, AppMetrics.screenMargin - 16)
+                            .padding(.leading, AppMetrics.screenMargin + 4)
+                            .padding(.top, 6)
+                            .padding(.bottom, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(AppColor.canvas)
+                            .listRowInsets(EdgeInsets())
                     }
                 }
             }
         }
         .listStyle(.plain)
+        .listSectionSpacing(0)
+        .environment(\.defaultMinListHeaderHeight, 0)
         .scrollContentBackground(.hidden)
         .background(AppColor.canvas)
         .navigationTitle("Transactions")
@@ -166,9 +194,11 @@ struct MonthLedgerView: View {
             }
 
             Text(formatCurrency(monthlySummary.total, code: homeCurrency))
-                .font(.appDisplay(36))
+                .font(.appDisplay(38))
                 .monospacedDigit()
                 .foregroundStyle(AppColor.inkPrimary)
+
+            Spacer(minLength: 0)
 
             HStack(spacing: 8) {
                 if activePeriod.isCurrent {
@@ -176,11 +206,9 @@ struct MonthLedgerView: View {
                         .font(.footnote.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(AppColor.inkPrimary)
-
-                    Text("·")
-                        .font(.footnote)
-                        .foregroundStyle(AppColor.inkTertiary)
                 }
+
+                Spacer(minLength: 8)
 
                 Text(monthTransactions.count == 1 ? "1 Transaction Found" : "\(monthTransactions.count) Transactions Found")
                     .font(.footnote)
@@ -195,8 +223,9 @@ struct MonthLedgerView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(AppMetrics.heroPadding)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: AppMetrics.heroHeight)
         .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)

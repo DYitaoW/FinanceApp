@@ -1,6 +1,6 @@
 # Settings Page — Guide & Planned Organization
 
-> **Status:** Redesigned grouped Settings hub with submenus: `CaptureSetupView`, `MerchantRulesView`, `DataBackupView` (local JSON backup/restore + CSV export, no iCloud yet), and `DeveloperToolsView`.  
+> **Status:** Redesigned grouped Settings hub with **Face ID / Passcode App Lock** (`AppLockManager` + `AppLockOverlayView`) and submenus: `CaptureSetupView`, `MerchantRulesView`, `DataBackupView` (local JSON backup/restore + CSV export, no iCloud yet), and `DeveloperToolsView`.  
 > **Tab Position:** 4th tab (`Transactions` · `Budget` · `Insights` · **`Settings`**)  
 > **Goal:** One calm, uncluttered home for **capture sources, setup, preferences, privacy, and data ownership**.
 

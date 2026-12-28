@@ -17,6 +17,7 @@ struct NewCategorySheet: View {
     @Environment(\.modelContext) private var modelContext
 
     @Query(sort: \Category.sortOrder) private var categories: [Category]
+    @Query private var budgetRules: [BudgetRule]
 
     var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
 
@@ -208,6 +209,12 @@ struct NewCategorySheet: View {
         let limit: Decimal = isUnlimited ? .zero : max(.zero, DecimalParser.parseExactDecimal(limitText) ?? .zero)
         let rule = BudgetRule(monthlyLimit: limit, category: category)
         modelContext.insert(rule)
+
+        if let overallCap = budgetRules.first(where: \.isOverallCap)?.monthlyLimit, overallCap > 0, limit > 0 {
+            var allRules = budgetRules
+            allRules.append(rule)
+            BudgetCalculations.reconcileOtherBudget(overallCap: overallCap, rules: allRules)
+        }
 
         try? modelContext.save()
         dismiss()

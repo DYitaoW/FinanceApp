@@ -7,21 +7,43 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
 
+    @AppStorage(AppPreferences.faceIDEnabledKey) private var faceIDEnabled: Bool = false
+    @AppStorage(AppPreferences.aiFeaturesEnabledKey) private var aiFeaturesEnabled: Bool = true
+
     @Query private var allEvents: [RawCaptureEvent]
     @Query private var merchantAliases: [MerchantAlias]
     @Query private var transactions: [Transaction]
 
     @State private var statusMessage: String?
+    @State private var lockHelper = AppLockManager()
+
+    private var faceIDBinding: Binding<Bool> {
+        Binding(
+            get: { faceIDEnabled },
+            set: { newValue in
+                if newValue {
+                    Task {
+                        let ok = await lockHelper.verifyCanEnable()
+                        if ok {
+                            faceIDEnabled = true
+                            statusMessage = "\(lockHelper.biometryLabel) lock enabled."
+                        } else {
+                            faceIDEnabled = false
+                            statusMessage = lockHelper.lastError ?? "Could not enable lock."
+                        }
+                    }
+                } else {
+                    faceIDEnabled = false
+                    statusMessage = nil
+                }
+            }
+        )
+    }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text("Settings")
-                        .font(.appScreenTitle)
-                        .foregroundStyle(AppColor.inkPrimary)
-
-                    // Capture Section
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Capture Section
                     settingsSection("CAPTURE") {
                         NavigationLink {
                             CaptureSetupView()
@@ -74,6 +96,54 @@ struct SettingsView: View {
                         statusMessage: $statusMessage
                     )
 
+                    // Apple Intelligence Section
+                    settingsSection("APPLE INTELLIGENCE") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(AppColor.inset)
+                                        .frame(width: 36, height: 36)
+                                    Image(systemName: "sparkles")
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle((aiFeaturesEnabled && FoundationModelCategorizer.isAvailable) ? AppColor.sage : AppColor.inkTertiary)
+                                }
+
+                                AppToggleRow(title: "AI features & Assistant tab", isOn: $aiFeaturesEnabled)
+                                    .disabled(!FoundationModelCategorizer.isAvailable)
+                                    .opacity(FoundationModelCategorizer.isAvailable ? 1.0 : 0.5)
+                            }
+
+                            if !FoundationModelCategorizer.isAvailable {
+                                Text("Apple Intelligence unavailable on this device.")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppColor.inkTertiary)
+                                    .padding(.leading, 48)
+                                    .padding(.bottom, 2)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                    }
+
+                    // Privacy Section
+                    settingsSection("PRIVACY") {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(AppColor.inset)
+                                    .frame(width: 36, height: 36)
+                                Image(systemName: lockHelper.biometryIconName)
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(faceIDEnabled ? AppColor.sage : AppColor.inkPrimary)
+                            }
+
+                            AppToggleRow(title: "\(lockHelper.biometryLabel) lock", isOn: faceIDBinding)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                    }
+
                     if let statusMessage {
                         Text(statusMessage)
                             .font(.caption.weight(.medium))
@@ -105,11 +175,12 @@ struct SettingsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(AppMetrics.screenMargin)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(AppColor.canvas)
-            .toolbar(.hidden, for: .navigationBar)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppColor.canvas)
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
     }
 
     private func settingsSection<Content: View>(
@@ -180,13 +251,17 @@ struct SettingsView: View {
 }
 
 #Preview("Light") {
-    SettingsView()
-        .modelContainer(PreviewFixtures.populatedContainer())
-        .preferredColorScheme(.light)
+    NavigationStack {
+        SettingsView()
+    }
+    .modelContainer(PreviewFixtures.populatedContainer())
+    .preferredColorScheme(.light)
 }
 
 #Preview("Warm Dark") {
-    SettingsView()
-        .modelContainer(PreviewFixtures.populatedContainer())
-        .preferredColorScheme(.dark)
+    NavigationStack {
+        SettingsView()
+    }
+    .modelContainer(PreviewFixtures.populatedContainer())
+    .preferredColorScheme(.dark)
 }

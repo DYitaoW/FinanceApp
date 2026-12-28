@@ -7,6 +7,8 @@ struct EditCategoryBudgetSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
+    @Query private var allBudgetRules: [BudgetRule]
+
     let rule: BudgetRule
     let spent: Decimal
     let recentTransactions: [Transaction]
@@ -26,6 +28,25 @@ struct EditCategoryBudgetSheet: View {
 
     private var isOver: Bool {
         !isUnlimited && limit > 0 && spent > limit
+    }
+
+    private var overallRule: BudgetRule? {
+        allBudgetRules.first(where: \.isOverallCap)
+    }
+
+    private var projectedNonOtherTotal: Decimal {
+        let replacement = isUnlimited ? .zero : (DecimalParser.parseExactDecimal(limitText) ?? limit)
+        return BudgetCalculations.nonOtherAllocatedTotal(
+            rules: allBudgetRules,
+            replacingRuleID: rule.id,
+            withLimit: replacement
+        )
+    }
+
+    private var projectedOverage: Decimal {
+        guard let overallCap = overallRule?.monthlyLimit, overallCap > 0 else { return .zero }
+        guard rule.category?.name != "Other" else { return .zero }
+        return projectedNonOtherTotal > overallCap ? projectedNonOtherTotal - overallCap : .zero
     }
 
     var body: some View {
@@ -171,6 +192,27 @@ struct EditCategoryBudgetSheet: View {
 
                         AppToggleRow(title: "Pacing tick", isOn: $showPacingTick)
 
+                        if projectedOverage > 0 {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Categories total \(BudgetCalculations.compactCurrency(projectedNonOtherTotal, code: homeCurrency)) (\(BudgetCalculations.compactCurrency(projectedOverage, code: homeCurrency)) over budget). Lower a category or raise your overall budget.")
+                                    .font(.caption)
+                                    .foregroundStyle(AppColor.inkPrimary)
+
+                                Button("Set Overall Budget to \(BudgetCalculations.compactCurrency(projectedNonOtherTotal, code: homeCurrency))") {
+                                    raiseOverallAndSave()
+                                }
+                                .font(.appPill)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(AppColor.budgetOrange, in: Capsule())
+                                .buttonStyle(.plain)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(AppColor.budgetOrangeTint, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
+                        }
+
                         if !recentTransactions.isEmpty {
                             Divider()
                                 .overlay(AppColor.hairline)
@@ -213,6 +255,9 @@ struct EditCategoryBudgetSheet: View {
                         rule.rolloverEnabled = rollover
                         rule.showPacingTick = showPacingTick
                         rule.updatedAt = Date()
+                        if let overallCap = overallRule?.monthlyLimit, overallCap > 0 {
+                            BudgetCalculations.reconcileOtherBudget(overallCap: overallCap, rules: allBudgetRules)
+                        }
                         try? modelContext.save()
                         dismiss()
                     } label: {
@@ -255,6 +300,21 @@ struct EditCategoryBudgetSheet: View {
     private func setLimit(_ value: Decimal) {
         limit = value
         limitText = value > 0 ? NSDecimalNumber(decimal: value).stringValue : ""
+    }
+
+    private func raiseOverallAndSave() {
+        let finalLimit = isUnlimited ? .zero : (DecimalParser.parseExactDecimal(limitText) ?? limit)
+        rule.monthlyLimit = max(.zero, finalLimit)
+        rule.rolloverEnabled = rollover
+        rule.showPacingTick = showPacingTick
+        rule.updatedAt = Date()
+        if let overallRule {
+            overallRule.monthlyLimit = projectedNonOtherTotal
+            overallRule.updatedAt = Date()
+            BudgetCalculations.reconcileOtherBudget(overallCap: overallRule.monthlyLimit, rules: allBudgetRules)
+        }
+        try? modelContext.save()
+        dismiss()
     }
 }
 

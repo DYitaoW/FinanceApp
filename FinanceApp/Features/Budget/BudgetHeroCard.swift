@@ -25,8 +25,6 @@ struct BudgetHeroCard: View {
     var headlineOverride: String?
     var isHeadlineOver: Bool?
     var subtext: String?
-    var openReviewsCount: Int = 0
-    var onOpenReview: (() -> Void)?
 
     private var committed: Decimal {
         spent + upcomingBills
@@ -84,31 +82,15 @@ struct BudgetHeroCard: View {
                 cardContent
                     .contentShape(Rectangle())
                     .onTapGesture { onOpenCategories?() }
-
-                if openReviewsCount > 0 {
-                    reviewWarningRow
-                }
             } else {
                 HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(headlineOverride ?? headlineText)
                             .font(.appDisplay(38))
                             .monospacedDigit()
                             .foregroundStyle((isHeadlineOver ?? isOver) ? AppColor.budgetRed : AppColor.inkPrimary)
 
-                        if isCurrentMonth {
-                            Text("Today: \(BudgetCalculations.compactCurrency(max(.zero, todaySpent), code: homeCurrency))")
-                                .font(.caption.weight(.medium))
-                                .monospacedDigit()
-                                .foregroundStyle(AppColor.todaySpend)
-                        }
-
-                        if let subtext {
-                            Text(subtext)
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(AppColor.inkSecondary)
-                        }
+                        heroSubline
                     }
 
                     Spacer()
@@ -116,15 +98,14 @@ struct BudgetHeroCard: View {
                     statusPill
                 }
 
-                barAndLegend
+                Spacer(minLength: 0)
 
-                if openReviewsCount > 0 {
-                    reviewWarningRow
-                }
+                barOnly
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(AppMetrics.heroPadding)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: AppMetrics.heroHeight)
         .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
@@ -133,13 +114,26 @@ struct BudgetHeroCard: View {
     }
 
     private var cardContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(headlineOverride ?? headlineText)
                     .font(.appDisplay(38))
                     .monospacedDigit()
                     .foregroundStyle((isHeadlineOver ?? isOver) ? AppColor.budgetRed : AppColor.inkPrimary)
 
+                heroSubline
+            }
+
+            Spacer(minLength: 0)
+
+            barOnly
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var heroSubline: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
                 if isCurrentMonth {
                     Text("Today: \(BudgetCalculations.compactCurrency(max(.zero, todaySpent), code: homeCurrency))")
                         .font(.caption.weight(.medium))
@@ -147,47 +141,27 @@ struct BudgetHeroCard: View {
                         .foregroundStyle(AppColor.todaySpend)
                 }
 
-                if let subtext {
-                    Text(subtext)
+                Spacer(minLength: 0)
+
+                if cap > 0 {
+                    Text("\(BudgetCalculations.compactCurrency(spent, code: homeCurrency)) / \(BudgetCalculations.compactCurrency(cap, code: homeCurrency))")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(AppColor.inkSecondary)
                 }
             }
 
-            barAndLegend
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var reviewWarningRow: some View {
-        Button {
-            onOpenReview?()
-        } label: {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(AppColor.budgetOrange)
-                    .frame(width: 7, height: 7)
-                Text("\(openReviewsCount) need review")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(AppColor.inkPrimary)
-                Spacer()
-                Text("Review")
-                    .font(.appPill)
-                    .foregroundStyle(AppColor.budgetOrange)
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(AppColor.budgetOrange)
+            if let subtext {
+                Text(subtext)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(AppColor.inkSecondary)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(AppColor.budgetOrangeTint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
-    private var barAndLegend: some View {
+    private var barOnly: some View {
         if cap > 0 {
             PacingBarView(
                 spentFraction: BudgetCalculations.ratio(priorSpent, of: cap),
@@ -201,35 +175,10 @@ struct BudgetHeroCard: View {
                 paceLabel: paceLabel,
                 barHeight: 13
             )
-
-            HStack(spacing: 10) {
-                legendDot(color: statusColor, text: "Spent \(BudgetCalculations.compactCurrency(spent, code: homeCurrency))")
-                if clampedTodaySpent > 0 {
-                    legendDot(color: AppColor.todaySpend, text: "Today \(BudgetCalculations.compactCurrency(clampedTodaySpent, code: homeCurrency))")
-                }
-                legendDot(color: reserveColor, text: "Bills \(BudgetCalculations.compactCurrency(upcomingBills, code: homeCurrency))")
-                legendDot(color: AppColor.inset, text: "Budget \(BudgetCalculations.compactCurrency(cap, code: homeCurrency))")
-                if showCategoriesHint {
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(AppColor.inkTertiary)
-                }
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
         } else {
-            HStack {
-                Text("Tap to set budget")
-                    .font(.footnote)
-                    .foregroundStyle(AppColor.inkSecondary)
-                Spacer()
-                if showCategoriesHint {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(AppColor.inkTertiary)
-                }
-            }
+            Text("Tap to set budget")
+                .font(.footnote)
+                .foregroundStyle(AppColor.inkSecondary)
         }
     }
 
@@ -250,9 +199,11 @@ struct BudgetHeroCard: View {
                 .padding(.vertical, 5)
                 .background(AppColor.budgetRedTint, in: Capsule())
         } else if isCurrentMonth, let perDayLeft {
-            Text("\(BudgetCalculations.compactCurrency(perDayLeft, code: homeCurrency))/day")
+            Text("\(BudgetCalculations.compactCurrency(perDayLeft, code: homeCurrency))/day remaining")
                 .font(.appPill)
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .foregroundStyle(statusColor)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -276,18 +227,6 @@ struct BudgetHeroCard: View {
             return "\(BudgetCalculations.compactCurrency(-flexibleLeft, code: homeCurrency)) over"
         }
         return "\(BudgetCalculations.compactCurrency(flexibleLeft, code: homeCurrency)) left"
-    }
-
-    private func legendDot(color: Color, text: String) -> some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(text)
-                .font(.caption2)
-                .monospacedDigit()
-                .foregroundStyle(AppColor.inkSecondary)
-        }
     }
 }
 

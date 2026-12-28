@@ -19,6 +19,7 @@ struct BudgetSettingsSheet: View {
     @AppStorage(AppPreferences.paydayAnchorDateKey) private var paydayAnchorTimestamp: Double = Date().timeIntervalSince1970
     @AppStorage(AppPreferences.paydayBudgetAmountKey) private var paydayBudgetRaw: String = ""
     @AppStorage(AppPreferences.surplusAutoSaveEnabledKey) private var surplusAutoSaveEnabled: Bool = false
+    @AppStorage(AppPreferences.surplusGoalAmountKey) private var surplusGoalRaw: String = ""
 
     @Query private var budgetRules: [BudgetRule]
 
@@ -57,12 +58,30 @@ struct BudgetSettingsSheet: View {
         )
     }
 
+    private var nonOtherAllocated: Decimal {
+        BudgetCalculations.nonOtherAllocatedTotal(rules: budgetRules)
+    }
+
+    private var allocationOverage: Decimal {
+        guard cap > 0, nonOtherAllocated > cap else { return .zero }
+        return nonOtherAllocated - cap
+    }
+
+    private var remainingForOther: Decimal {
+        guard cap > 0, nonOtherAllocated < cap else { return .zero }
+        return cap - nonOtherAllocated
+    }
+
     private var sheetHeight: CGFloat {
-        if !pacingEnabled { return 486 }
-        if selectedMode == .payday {
-            return frequency == .semimonthly ? 656 : 702
+        let base: CGFloat
+        if !pacingEnabled {
+            base = 486
+        } else if selectedMode == .payday {
+            base = frequency == .semimonthly ? 656 : 702
+        } else {
+            base = 566
         }
-        return 566
+        return allocationOverage > 0 ? base + 74 : base
     }
 
     var body: some View {
@@ -150,6 +169,32 @@ struct BudgetSettingsSheet: View {
                     )
                     .contentShape(RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
                     .onTapGesture { focusedField = .cap }
+
+                    if allocationOverage > 0 {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Categories total \(BudgetCalculations.compactCurrency(nonOtherAllocated, code: homeCurrency)) (\(BudgetCalculations.compactCurrency(allocationOverage, code: homeCurrency)) over). Raise budget or lower category limits.")
+                                .font(.caption)
+                                .foregroundStyle(AppColor.inkPrimary)
+
+                            Button("Set Budget to \(BudgetCalculations.compactCurrency(nonOtherAllocated, code: homeCurrency))") {
+                                setCap(nonOtherAllocated)
+                            }
+                            .font(.appPill)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(AppColor.budgetOrange, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppColor.budgetOrangeTint, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
+                    } else if cap > 0 && remainingForOther > 0 {
+                        Text("\(BudgetCalculations.compactCurrency(remainingForOther, code: homeCurrency)) unallocated will be added to Other.")
+                            .font(.caption2)
+                            .foregroundStyle(AppColor.inkTertiary)
+                            .padding(.horizontal, 4)
+                    }
                 }
 
                 // Pacing Card
@@ -291,9 +336,13 @@ struct BudgetSettingsSheet: View {
                                 .font(.footnote.weight(.medium))
                                 .foregroundStyle(AppColor.inkPrimary)
                             Spacer()
-                            Text(surplusAutoSaveEnabled ? "On" : "Off")
+                            let goalVal = DecimalParser.parseExactDecimal(surplusGoalRaw) ?? .zero
+                            Text(goalVal > 0
+                                 ? "Goal \(BudgetCalculations.compactCurrency(goalVal, code: homeCurrency))"
+                                 : (surplusAutoSaveEnabled ? "On" : "Off"))
                                 .font(.footnote.weight(.semibold))
-                                .foregroundStyle(surplusAutoSaveEnabled ? AppColor.sage : AppColor.inkSecondary)
+                                .monospacedDigit()
+                                .foregroundStyle((surplusAutoSaveEnabled || goalVal > 0) ? AppColor.sage : AppColor.inkSecondary)
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(AppColor.inkTertiary)
@@ -392,6 +441,7 @@ struct BudgetSettingsSheet: View {
         } else {
             paydayBudgetRaw = ""
         }
+        BudgetCalculations.reconcileOtherBudget(overallCap: finalCap, rules: budgetRules)
         try? modelContext.save()
         dismiss()
     }

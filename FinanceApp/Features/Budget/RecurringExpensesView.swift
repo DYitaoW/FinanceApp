@@ -20,6 +20,10 @@ struct RecurringExpensesView: View {
         recurringExpenses.filter { !$0.isActive }
     }
 
+    private var comingUpItems: [RecurringExpense] {
+        BudgetCalculations.upcomingRecurringItems(expenses: recurringExpenses, limit: 3, daysAhead: 14)
+    }
+
     private var monthlyEstimatedTotal: Decimal {
         activeExpenses.reduce(Decimal.zero) { partial, expense in
             guard expense.currencyCode.uppercased() == homeCurrency.uppercased() else { return partial }
@@ -53,7 +57,8 @@ struct RecurringExpensesView: View {
                         .foregroundStyle(AppColor.inkSecondary)
                 }
                 .padding(AppMetrics.heroPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(height: AppMetrics.heroHeight)
                 .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
@@ -82,6 +87,14 @@ struct RecurringExpensesView: View {
                     }
                     .buttonStyle(.plain)
                 } else {
+                    if !comingUpItems.isEmpty {
+                        ComingUpCard(
+                            upcomingItems: comingUpItems,
+                            billsEstimateRemaining: .zero,
+                            homeCurrency: homeCurrency,
+                            showChevron: false
+                        )
+                    }
                     if !activeExpenses.isEmpty {
                         sectionList("ACTIVE", items: activeExpenses)
                     }

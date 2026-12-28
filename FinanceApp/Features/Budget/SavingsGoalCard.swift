@@ -10,9 +10,21 @@ struct SavingsGoalCard: View {
     var autoAllocateAmount: Decimal = .zero
     var surplusSharePercent: Int = 0
     var isReached: Bool = false
+    var contributions: [SavingsContribution] = []
     let homeCurrency: String
     let onAdd: () -> Void
     var onTap: (() -> Void)?
+
+    @State private var isHistoryExpanded: Bool = false
+
+    private var sortedContributions: [SavingsContribution] {
+        contributions.sorted { lhs, rhs in
+            if lhs.date != rhs.date {
+                return lhs.date > rhs.date
+            }
+            return lhs.id.uuidString > rhs.id.uuidString
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -81,6 +93,62 @@ struct SavingsGoalCard: View {
                         .buttonStyle(.plain)
                 }
             }
+
+            if !sortedContributions.isEmpty {
+                Divider().overlay(AppColor.hairline)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isHistoryExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("History (\(sortedContributions.count))")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppColor.inkSecondary)
+
+                        Spacer()
+
+                        Image(systemName: isHistoryExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppColor.inkTertiary)
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if isHistoryExpanded {
+                    VStack(spacing: 0) {
+                        ForEach(Array(sortedContributions.enumerated()), id: \.element.id) { idx, item in
+                            HStack(spacing: 8) {
+                                Text("+\(BudgetCalculations.compactCurrency(item.amount, code: homeCurrency))")
+                                    .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(AppColor.inkPrimary)
+
+                                Text(contributionBadge(item))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(item.isAutoAllocation ? AppColor.sage : AppColor.inkSecondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(item.isAutoAllocation ? AppColor.sageTint : AppColor.inset, in: Capsule())
+
+                                Spacer()
+
+                                Text(item.date.formatted(.dateTime.month(.abbreviated).day().year()))
+                                    .font(.caption2)
+                                    .foregroundStyle(AppColor.inkTertiary)
+                            }
+                            .padding(.vertical, 7)
+
+                            if idx < sortedContributions.count - 1 {
+                                Divider().overlay(AppColor.hairline)
+                            }
+                        }
+                    }
+                }
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -93,6 +161,13 @@ struct SavingsGoalCard: View {
         .onTapGesture {
             onTap?()
         }
+    }
+
+    private func contributionBadge(_ item: SavingsContribution) -> String {
+        if item.isAutoAllocation {
+            return (item.note?.hasPrefix("Monthly surplus") == true) ? "Surplus" : "Auto"
+        }
+        return "Manual"
     }
 }
 
