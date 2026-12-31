@@ -7,6 +7,7 @@ import SwiftData
 final class CardAccount {
     var id: UUID = UUID()
     var displayName: String = "Unknown Card"
+    var groupName: String?
     var issuerName: String?
     var last4: String?
     var walletPassName: String?
@@ -19,6 +20,7 @@ final class CardAccount {
     init(
         id: UUID = UUID(),
         displayName: String,
+        groupName: String? = nil,
         issuerName: String? = nil,
         last4: String? = nil,
         walletPassName: String? = nil,
@@ -27,11 +29,25 @@ final class CardAccount {
     ) {
         self.id = id
         self.displayName = displayName
+        self.groupName = groupName
         self.issuerName = issuerName
         self.last4 = last4
         self.walletPassName = walletPassName
         self.accountType = accountType
         self.isHidden = isHidden
+    }
+
+    /// Trimmed group name when assigned, otherwise `nil`.
+    var trimmedGroupName: String? {
+        guard let raw = groupName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    /// Normalized case-insensitive key used to roll multiple cards into one result.
+    var normalizedGroupKey: String? {
+        trimmedGroupName?.lowercased()
     }
 
     var shortLabel: String {

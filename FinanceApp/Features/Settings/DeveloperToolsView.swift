@@ -26,6 +26,8 @@ struct DeveloperToolsView: View {
                         .background(AppColor.sageTint, in: RoundedRectangle(cornerRadius: AppMetrics.insetRadius, style: .continuous))
                 }
 
+                MockDataCard(statusMessage: $statusMessage)
+
                 AIDiagnosticCard()
 
                 MockNotificationCard()

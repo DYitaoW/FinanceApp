@@ -41,6 +41,7 @@ struct CategoryBudgetsView: View {
     @AppStorage(AppPreferences.paydayFrequencyKey) private var paydayFrequencyRaw: String = PaydayFrequency.biweekly.rawValue
     @AppStorage(AppPreferences.paydayAnchorDateKey) private var paydayAnchorTimestamp: Double = Date().timeIntervalSince1970
     @AppStorage(AppPreferences.paydayBudgetAmountKey) private var paydayBudgetRaw: String = ""
+    @AppStorage(AppPreferences.homeHeroDisplayModeKey) private var heroDisplayMode: String = "remaining"
 
     @Query(sort: \Transaction.occurredAt, order: .reverse)
     private var allTransactions: [Transaction]
@@ -272,7 +273,8 @@ struct CategoryBudgetsView: View {
                         perDayLeft: paydaySnapshot?.perDayLeft ?? perDayLeft,
                         headlineOverride: heroHeadlineOverride,
                         isHeadlineOver: paydaySnapshot?.isOver,
-                        subtext: heroSubtext
+                        subtext: heroSubtext,
+                        displaySpent: heroDisplayMode == "spent"
                     )
 
                     if allocationOverage > 0 {

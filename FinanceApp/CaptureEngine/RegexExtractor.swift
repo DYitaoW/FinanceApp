@@ -155,9 +155,15 @@ nonisolated struct RegexExtractor: TransactionExtracting {
 
     private func extractMerchant(from text: String, fallbackSender: String) -> String? {
         let patterns = [
-            #"(?i)\b(?:transaction|purchase|charge|charged|spent|approved|authorized|payment|order|refund)\b.{0,28}?\b(?:at|with|from|to)\s+([^\n.,;!]+?)(?:\s+(?:on|using|for|with|card|ending|acct|account)\b|$)"#,
+            #"(?i)\b(?:transaction|purchase|charge|charged|spent|approved|authorized|payment|order|refund|used)\b.{0,32}?\b(?:at|with|from|to)\s+([^\n,;!]+?)(?=\s+(?:in|on|at|using|for|with|card|ending|acct|account|is|was|has|near)\b|[,;!\n]|\.\s|\.$|$)"#,
             #"(?i)\bmerchant\s*:\s*([^\n]+)"#,
-            #"(?i)\bat\s+([A-Z0-9][A-Za-z0-9 &*'\-#/]{2,40}?)(?:\s+(?:on|using|with|card|ending|for|is|was)\b|[.,;\n]|$)"#
+            #"(?i)\bat\s+([A-Z0-9][A-Za-z0-9 &*'\-#/+:.()]{1,64}?)(?=\s+(?:in|on|using|with|card|ending|for|is|was|has|near)\b|[,;!\n]|\.\s|\.$|$)"#,
+            #"(?i)\b(?:refund|purchase|charge|transaction|payment)\s+alert\s*[:\-]?\s*([A-Z0-9][A-Za-z0-9 &*'\-#/]{2,48}?)(?:\s*[-–—:]\s*(?:[A-Z]{3}\s*|[$€£¥])\d|\s+(?:for|of)\s+(?:[A-Z]{3}\s*|[$€£¥])\d|[.,;\n]|$)"#
+        ]
+
+        let rejected: Set<String> = [
+            "your card", "debit card", "credit card", "your account",
+            "online", "merchant", "a merchant", "the merchant", "this merchant"
         ]
 
         for pattern in patterns {
@@ -165,9 +171,17 @@ nonisolated struct RegexExtractor: TransactionExtracting {
             let range = NSRange(text.startIndex..., in: text)
             if let match = regex.firstMatch(in: text, range: range),
                let swiftRange = Range(match.range(at: 1), in: text) {
-                let candidate = String(text[swiftRange])
+                var candidate = String(text[swiftRange])
                     .trimmingCharacters(in: CharacterSet(charactersIn: " .,:;-"))
-                if candidate.count >= 2 && candidate.lowercased() != "your card" {
+                // Defensively strip trailing location suffixes ("in CITY, ST") if a Merchant: line included one.
+                if let locRegex = try? NSRegularExpression(pattern: #"\s+in\s+.+$"#, options: [.caseInsensitive]) {
+                    candidate = locRegex.stringByReplacingMatches(
+                        in: candidate,
+                        range: NSRange(candidate.startIndex..., in: candidate),
+                        withTemplate: ""
+                    ).trimmingCharacters(in: CharacterSet(charactersIn: " .,:;-"))
+                }
+                if candidate.count >= 2 && !rejected.contains(candidate.lowercased()) {
                     return candidate
                 }
             }

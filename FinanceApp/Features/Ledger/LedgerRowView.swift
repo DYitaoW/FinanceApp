@@ -4,6 +4,7 @@ import SwiftUI
 struct LedgerRowView: View {
     @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
     let transaction: Transaction
+    var showDirectionBadge: Bool = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -36,6 +37,15 @@ struct LedgerRowView: View {
                 }
 
                 HStack(spacing: 6) {
+                    if showDirectionBadge {
+                        Text(transaction.direction.displayName)
+                            .font(.appPill)
+                            .foregroundStyle(directionBadgeColor)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(directionBadgeTint, in: Capsule())
+                    }
+
                     Text(transaction.originBadge)
                         .font(.appPill)
                         .foregroundStyle(transaction.originBadge == "Reviewed" ? AppColor.sage : AppColor.inkSecondary)
@@ -76,6 +86,23 @@ struct LedgerRowView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .opacity(transaction.isPending ? 0.72 : 1.0)
+    }
+
+    private var directionBadgeColor: Color {
+        switch transaction.direction {
+        case .refund, .income: AppColor.refund
+        case .declined: AppColor.terracotta
+        case .cardPayment, .transfer, .nonTransaction: AppColor.inkSecondary
+        case .purchase: AppColor.inkPrimary
+        }
+    }
+
+    private var directionBadgeTint: Color {
+        switch transaction.direction {
+        case .refund, .income: AppColor.sageTint
+        case .declined: AppColor.terracottaTint
+        case .cardPayment, .transfer, .nonTransaction, .purchase: AppColor.inset
+        }
     }
 
     private var statusDotColor: Color {

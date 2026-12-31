@@ -42,6 +42,8 @@ enum TransactionFilter: String, CaseIterable, Identifiable {
             || (tx.category?.name.lowercased().contains(trimmed) ?? false)
             || (tx.note?.lowercased().contains(trimmed) ?? false)
             || (tx.cardAccount?.shortLabel.lowercased().contains(trimmed) ?? false)
+            || (tx.cardAccount?.displayName.lowercased().contains(trimmed) ?? false)
+            || (tx.cardAccount?.trimmedGroupName?.lowercased().contains(trimmed) ?? false)
             || amountString.contains(trimmed)
     }
 }

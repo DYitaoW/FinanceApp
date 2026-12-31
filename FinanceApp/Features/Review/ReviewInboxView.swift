@@ -17,16 +17,20 @@ struct ReviewInboxView: View {
 
     @Query private var allTransactions: [Transaction]
 
+    private var visibleItems: [ReviewItem] {
+        ReviewItem.visibleOpenItems(from: openItems)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if !openItems.isEmpty {
-                    Text("\(openItems.count) open")
+                if !visibleItems.isEmpty {
+                    Text("\(visibleItems.count) open")
                         .font(.footnote)
                         .foregroundStyle(AppColor.inkSecondary)
                 }
 
-                if openItems.isEmpty {
+                if visibleItems.isEmpty {
                     HStack(spacing: 12) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -51,7 +55,7 @@ struct ReviewInboxView: View {
                             .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
                     )
                 } else {
-                    ForEach(openItems) { item in
+                    ForEach(visibleItems) { item in
                         ReviewItemCard(
                             item: item,
                             duplicateTarget: lookupTransaction(id: item.candidateDuplicateID),
@@ -67,6 +71,10 @@ struct ReviewInboxView: View {
         .background(AppColor.canvas)
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            let coordinator = IngestionCoordinator(modelContainer: modelContext.container)
+            _ = try? await coordinator.cleanupOrphanedReviewItems()
+        }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -83,7 +91,9 @@ struct ReviewInboxView: View {
 
     private func lookupTransaction(id: UUID?) -> Transaction? {
         guard let id else { return nil }
-        return allTransactions.first { $0.id == id }
+        return allTransactions.first {
+            $0.id == id && $0.verificationState != .discarded && $0.verificationState != .mergedArchive
+        }
     }
 }
 

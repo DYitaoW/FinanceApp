@@ -199,7 +199,7 @@ nonisolated enum InsightsCalculations {
 
     // MARK: - Period Summary & Quick Insight
 
-    struct PeriodSummary: Sendable {
+    struct PeriodSummary: Codable, Sendable {
         let totalSpent: Decimal
         let priorTotal: Decimal
         let deltaAmount: Decimal
@@ -358,7 +358,7 @@ nonisolated enum InsightsCalculations {
 
     // MARK: - Category Slices & Breakdown
 
-    struct CategorySlice: Identifiable, Sendable {
+    struct CategorySlice: Identifiable, Codable, Sendable {
         let id: String
         let categoryID: UUID?
         let name: String
@@ -461,7 +461,7 @@ nonisolated enum InsightsCalculations {
 
     // MARK: - Cumulative Monthly Spend Series
 
-    struct DailyCumulativePoint: Identifiable, Sendable {
+    struct DailyCumulativePoint: Identifiable, Codable, Sendable {
         let day: Int
         let date: Date
         let cumulativeSpent: Decimal
@@ -802,7 +802,7 @@ nonisolated enum InsightsCalculations {
 
     // MARK: - Top Merchants
 
-    struct MerchantStat: Identifiable, Sendable {
+    struct MerchantStat: Identifiable, Codable, Sendable {
         let id: String
         let name: String
         let symbolName: String
@@ -865,7 +865,7 @@ nonisolated enum InsightsCalculations {
 
     // MARK: - Recurring & Subscription Radar
 
-    struct RadarItem: Identifiable, Sendable {
+    struct RadarItem: Identifiable, Codable, Sendable {
         let id: String
         let name: String
         let symbolName: String

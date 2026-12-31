@@ -2,18 +2,54 @@ import AppIntents
 import Foundation
 
 /// Registers premade App Shortcuts automatically on install so they appear
-/// immediately in the Shortcuts app (no manual .shortcut import required for actions).
+/// immediately in the Shortcuts app and Siri voice queries (max 10 per app).
 struct SpendingAppShortcuts: AppShortcutsProvider {
     @AppShortcutsBuilder
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
-            intent: TestCaptureIntent(),
+            intent: CheckBudgetIntent(),
             phrases: [
-                "Test spending capture in \(.applicationName)",
-                "Test capture in \(.applicationName)"
+                "Check my budget in \(.applicationName)",
+                "How much budget is left in \(.applicationName)"
             ],
-            shortTitle: "Test Capture",
-            systemImageName: "checkmark.circle"
+            shortTitle: "Check Budget",
+            systemImageName: "chart.bar"
+        )
+        AppShortcut(
+            intent: CheckSpendingIntent(),
+            phrases: [
+                "How much did I spend in \(.applicationName)",
+                "Check spending in \(.applicationName)"
+            ],
+            shortTitle: "Check Spending",
+            systemImageName: "dollarsign.circle"
+        )
+        AppShortcut(
+            intent: CheckSavingsGoalsIntent(),
+            phrases: [
+                "Check savings goals in \(.applicationName)",
+                "How are my savings in \(.applicationName)"
+            ],
+            shortTitle: "Savings Goals",
+            systemImageName: "target"
+        )
+        AppShortcut(
+            intent: CheckUpcomingBillsIntent(),
+            phrases: [
+                "Check upcoming bills in \(.applicationName)",
+                "What bills are coming up in \(.applicationName)"
+            ],
+            shortTitle: "Upcoming Bills",
+            systemImageName: "calendar.badge.clock"
+        )
+        AppShortcut(
+            intent: QuickAddExpenseIntent(),
+            phrases: [
+                "Add expense in \(.applicationName)",
+                "Log cash expense in \(.applicationName)"
+            ],
+            shortTitle: "Add Expense",
+            systemImageName: "plus.circle"
         )
         AppShortcut(
             intent: LogWalletTransactionIntent(),
@@ -32,6 +68,15 @@ struct SpendingAppShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Log Alert",
             systemImageName: "bell.badge"
+        )
+        AppShortcut(
+            intent: TestCaptureIntent(),
+            phrases: [
+                "Test spending capture in \(.applicationName)",
+                "Test capture in \(.applicationName)"
+            ],
+            shortTitle: "Test Capture",
+            systemImageName: "checkmark.circle"
         )
     }
 }

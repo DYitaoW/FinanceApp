@@ -4,10 +4,14 @@ import SwiftUI
 
 struct TransactionDetailView: View {
     @Environment(\.modelContext) private var modelContext
+    @AppStorage(AppPreferences.cardTrackingEnabledKey) private var cardTrackingEnabled: Bool = false
     let transaction: Transaction
 
     @Query(sort: \Category.sortOrder)
     private var categories: [Category]
+
+    @Query(sort: \CardAccount.displayName)
+    private var allCards: [CardAccount]
 
     @State private var editedMerchant: String = ""
     @State private var selectedCategoryName: String = "Other"
@@ -81,7 +85,54 @@ struct TransactionDetailView: View {
             Divider().overlay(AppColor.hairline)
             metadataRow("Category", transaction.category?.name ?? "Other")
             Divider().overlay(AppColor.hairline)
-            metadataRow("Card", transaction.cardAccount?.displayName ?? transaction.cardHint ?? "Unlinked")
+            if cardTrackingEnabled && !allCards.isEmpty {
+                HStack {
+                    Text("Card")
+                        .font(.footnote)
+                        .foregroundStyle(AppColor.inkSecondary)
+                    Spacer()
+                    Menu {
+                        Button("Unassigned") {
+                            transaction.cardAccount = nil
+                            try? modelContext.save()
+                        }
+                        ForEach(allCards.filter { !$0.isHidden }) { card in
+                            Button {
+                                transaction.cardAccount = card
+                                try? modelContext.save()
+                            } label: {
+                                if transaction.cardAccount?.id == card.id {
+                                    Label(card.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(card.displayName)
+                                }
+                            }
+                        }
+                    } label: {
+                        let cardLabel: String = {
+                            guard let card = transaction.cardAccount else {
+                                return transaction.cardHint ?? "Unassigned"
+                            }
+                            if let group = card.trimmedGroupName {
+                                return "\(card.displayName) · \(group)"
+                            }
+                            return card.displayName
+                        }()
+                        HStack(spacing: 4) {
+                            Text(cardLabel)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(AppColor.inkPrimary)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2)
+                                .foregroundStyle(AppColor.inkTertiary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            } else {
+                metadataRow("Card", transaction.cardAccount?.displayName ?? transaction.cardHint ?? "Unlinked")
+            }
             Divider().overlay(AppColor.hairline)
             metadataRow("Date", transaction.occurredAt.formatted(date: .abbreviated, time: .shortened))
             if transaction.isConverted, let convertedCode = transaction.convertedCurrencyCode {

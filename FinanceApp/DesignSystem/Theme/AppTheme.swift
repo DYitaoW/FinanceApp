@@ -61,6 +61,9 @@ public nonisolated enum AppColor {
     /// 100%+ muted editorial red (#B84B47 Light / #DE6E68 Warm Dark)
     public static let budgetRed = Color.dynamic(light: 0xB84B47, dark: 0xDE6E68)
 
+    /// Bright red for spending strictly past the 100% budget threshold (#E53935 Light / #FF5A52 Warm Dark)
+    public static let budgetRedBright = Color.dynamic(light: 0xE53935, dark: 0xFF5A52)
+
     /// Upcoming bills reserve sand segment (#D6CFC1 Light / #5B5E55 Warm Dark)
     public static let reserve = Color.dynamic(light: 0xD6CFC1, dark: 0x5B5E55)
 

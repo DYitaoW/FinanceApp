@@ -28,7 +28,38 @@ struct TabHeaderView<Trailing: View>: View {
         .padding(.horizontal, AppMetrics.screenMargin)
         .padding(.top, 8)
         .padding(.bottom, 12)
-        .background(AppColor.canvas)
+        .background {
+            TranslucentHeaderBackground(extendsUnderStatusBar: true)
+        }
+    }
+}
+
+/// Reusable warm translucent frosted backing for pinned top headers so scrolled content blurs smoothly underneath.
+struct TranslucentHeaderBackground: View {
+    var extendsUnderStatusBar: Bool = true
+
+    var body: some View {
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .overlay(AppColor.canvas.opacity(0.58))
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(AppColor.hairline.opacity(0.55))
+                    .frame(height: AppMetrics.hairlineWidth)
+            }
+            .modifier(TopSafeAreaBleedModifier(enabled: extendsUnderStatusBar))
+    }
+}
+
+private struct TopSafeAreaBleedModifier: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.ignoresSafeArea(edges: .top)
+        } else {
+            content
+        }
     }
 }
 
@@ -47,11 +78,12 @@ struct TabHeaderIcon: View {
             .font(.body.weight(.medium))
             .foregroundStyle(AppColor.inkPrimary)
             .frame(width: 42, height: 42)
-            .background(AppColor.surface, in: Circle())
+            .background(AppColor.surface.opacity(0.82), in: Circle())
             .overlay(
                 Circle()
                     .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
             )
+            .contentShape(Circle())
     }
 }
 

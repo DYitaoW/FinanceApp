@@ -13,9 +13,15 @@ struct TripDetailView: View {
     @Query(sort: \Transaction.occurredAt, order: .reverse)
     private var allTransactions: [Transaction]
 
+    @Query private var recurringExpenses: [RecurringExpense]
+
     @State private var showingEditSheet: Bool = false
 
-    private var tripTransactions: [Transaction] {
+    private var recurringNames: Set<String> {
+        Trip.normalizedRecurringNames(from: recurringExpenses)
+    }
+
+    private var dateRangeTransactions: [Transaction] {
         allTransactions.filter {
             $0.verificationState != .mergedArchive
                 && $0.verificationState != .discarded
@@ -23,8 +29,17 @@ struct TripDetailView: View {
         }
     }
 
+    private var tripTransactions: [Transaction] {
+        let names = recurringNames
+        return dateRangeTransactions.filter { trip.includesTransaction($0, recurringNames: names) }
+    }
+
+    private var excludedNonTripCount: Int {
+        max(0, dateRangeTransactions.count - tripTransactions.count)
+    }
+
     private var spendingTransactions: [Transaction] {
-        tripTransactions.filter(\.isCountedInSpending)
+        tripTransactions
     }
 
     private var totalSpent: Decimal {
@@ -147,9 +162,18 @@ struct TripDetailView: View {
                     }
                 }
 
-                // Transactions inside trip dates
+                // Transactions inside trip dates (excluding bills, utilities, payroll & subscriptions)
                 VStack(alignment: .leading, spacing: 6) {
-                    sectionTitle("TRIP TRANSACTIONS")
+                    HStack {
+                        sectionTitle("TRIP TRANSACTIONS")
+                        Spacer()
+                        if excludedNonTripCount > 0 {
+                            Text("\(excludedNonTripCount) non-trip excluded")
+                                .font(.caption2)
+                                .foregroundStyle(AppColor.inkTertiary)
+                                .padding(.trailing, 4)
+                        }
+                    }
 
                     if tripTransactions.isEmpty {
                         Text("No charges within \(trip.dateRangeLabel) yet.")

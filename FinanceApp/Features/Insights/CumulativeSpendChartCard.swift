@@ -75,15 +75,70 @@ struct CumulativeSpendChartCard: View {
     private var maxChartValue: Double {
         let maxActual = actualPoints.map { NSDecimalNumber(decimal: $0.cumulativeSpent).doubleValue }.max() ?? 0
         let maxRef = points.compactMap { referenceValue(for: $0) }.max() ?? 0
-        return max(100, max(maxActual, maxRef) * 1.12)
+        let budgetVal = overallBudget > 0 ? NSDecimalNumber(decimal: overallBudget).doubleValue : 0
+        return max(100, max(max(maxActual, maxRef), budgetVal) * 1.12)
+    }
+
+    private var budgetDouble: Double {
+        overallBudget > 0 ? NSDecimalNumber(decimal: overallBudget).doubleValue : 0
+    }
+
+    private var actualValues: [Double] {
+        actualPoints.map { NSDecimalNumber(decimal: $0.cumulativeSpent).doubleValue }
+    }
+
+    private var isOverBudget: Bool {
+        guard budgetDouble > 0, let maxVal = actualValues.max() else { return false }
+        return maxVal > budgetDouble
     }
 
     private var lineColor: Color {
-        guard resolvedReference == .budgetPace, overallBudget > 0, let latest = latestActual else {
-            return AppColor.sage
+        guard budgetDouble > 0, let latest = latestActual else { return AppColor.sage }
+        return NSDecimalNumber(decimal: latest.cumulativeSpent).doubleValue > budgetDouble
+            ? AppColor.budgetRedBright
+            : AppColor.sage
+    }
+
+    private var cumulativeLineGradient: LinearGradient {
+        guard budgetDouble > 0, let maxVal = actualValues.max(), maxVal > budgetDouble else {
+            return LinearGradient(colors: [AppColor.sage, AppColor.sage], startPoint: .bottom, endPoint: .top)
         }
-        let frac = BudgetCalculations.rawFraction(latest.cumulativeSpent, of: overallBudget)
-        return AppColor.budgetStatusColor(forFraction: frac)
+        let minVal = actualValues.min() ?? 0
+        if minVal >= budgetDouble {
+            return LinearGradient(colors: [AppColor.budgetRedBright, AppColor.budgetRedBright], startPoint: .bottom, endPoint: .top)
+        }
+        let stop = max(0, min(1, (budgetDouble - minVal) / max(0.0001, maxVal - minVal)))
+        return LinearGradient(
+            stops: [
+                .init(color: AppColor.sage, location: 0),
+                .init(color: AppColor.sage, location: stop),
+                .init(color: AppColor.budgetRedBright, location: stop),
+                .init(color: AppColor.budgetRedBright, location: 1)
+            ],
+            startPoint: .bottom,
+            endPoint: .top
+        )
+    }
+
+    private var cumulativeAreaGradient: LinearGradient {
+        guard budgetDouble > 0, let maxVal = actualValues.max(), maxVal > budgetDouble else {
+            return LinearGradient(
+                colors: [AppColor.sage.opacity(0.24), AppColor.sage.opacity(0.02)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        let stop = max(0, min(1, budgetDouble / max(0.0001, maxVal)))
+        return LinearGradient(
+            stops: [
+                .init(color: AppColor.sage.opacity(0.02), location: 0),
+                .init(color: AppColor.sage.opacity(0.22), location: stop),
+                .init(color: AppColor.budgetRedBright.opacity(0.24), location: stop),
+                .init(color: AppColor.budgetRedBright.opacity(0.34), location: 1)
+            ],
+            startPoint: .bottom,
+            endPoint: .top
+        )
     }
 
     var body: some View {
@@ -149,7 +204,13 @@ struct CumulativeSpendChartCard: View {
                     .frame(height: 180)
 
                 HStack(spacing: 14) {
-                    legendDot(color: lineColor, label: "Actual spend", dashed: false)
+                    legendDot(color: AppColor.sage, label: "Actual spend", dashed: false)
+                    if isOverBudget {
+                        legendDot(color: AppColor.budgetRedBright, label: "Over budget", dashed: false)
+                    }
+                    if overallBudget > 0 {
+                        legendDot(color: AppColor.inkPrimary.opacity(0.72), label: "Budget", dashed: false)
+                    }
                     if resolvedReference != .none {
                         let label: String = {
                             switch resolvedReference {
@@ -178,6 +239,13 @@ struct CumulativeSpendChartCard: View {
     @ViewBuilder
     private var chartBody: some View {
         let chart = Chart {
+            if overallBudget > 0 {
+                let budgetDouble = NSDecimalNumber(decimal: overallBudget).doubleValue
+                RuleMark(y: .value("Budget", budgetDouble))
+                    .foregroundStyle(AppColor.inkPrimary.opacity(0.72))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
+            }
+
             if resolvedReference != .none {
                 ForEach(points) { point in
                     if let refVal = referenceValue(for: point) {
@@ -198,13 +266,7 @@ struct CumulativeSpendChartCard: View {
                     y: .value("Spent", NSDecimalNumber(decimal: point.cumulativeSpent).doubleValue)
                 )
                 .interpolationMethod(.monotone)
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [lineColor.opacity(0.22), lineColor.opacity(0.02)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
+                .foregroundStyle(cumulativeAreaGradient)
             }
 
             ForEach(actualPoints) { point in
@@ -214,20 +276,22 @@ struct CumulativeSpendChartCard: View {
                     series: .value("Series", "Spent")
                 )
                 .interpolationMethod(.monotone)
-                .foregroundStyle(lineColor)
+                .foregroundStyle(cumulativeLineGradient)
                 .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
             }
 
             if let active = selectedPoint {
+                let activeVal = NSDecimalNumber(decimal: active.cumulativeSpent).doubleValue
+                let dotColor = (budgetDouble > 0 && activeVal > budgetDouble) ? AppColor.budgetRedBright : AppColor.sage
                 RuleMark(x: .value("Selected", active.day))
                     .foregroundStyle(AppColor.hairline)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
 
                 PointMark(
                     x: .value("Day", active.day),
-                    y: .value("Spent", NSDecimalNumber(decimal: active.cumulativeSpent).doubleValue)
+                    y: .value("Spent", activeVal)
                 )
-                .foregroundStyle(lineColor)
+                .foregroundStyle(dotColor)
                 .symbolSize(52)
             } else if let latest = latestActual {
                 PointMark(

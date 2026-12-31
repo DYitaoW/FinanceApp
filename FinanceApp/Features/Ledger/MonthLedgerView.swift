@@ -186,17 +186,22 @@ struct MonthLedgerView: View {
                 )
 
                 Spacer()
-
-                Text("SPENT")
-                    .font(.appSectionHeader)
-                    .tracking(0.8)
-                    .foregroundStyle(AppColor.inkTertiary)
             }
 
-            Text(formatCurrency(monthlySummary.total, code: homeCurrency))
-                .font(.appDisplay(38))
-                .monospacedDigit()
-                .foregroundStyle(AppColor.inkPrimary)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(formatCurrency(monthlySummary.total, code: homeCurrency))
+                    .font(.appDisplay(38))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .foregroundStyle(AppColor.inkPrimary)
+
+                Text("Spent")
+                    .font(.title3.weight(.regular))
+                    .foregroundStyle(AppColor.inkSecondary)
+
+                Spacer(minLength: 0)
+            }
 
             Spacer(minLength: 0)
 

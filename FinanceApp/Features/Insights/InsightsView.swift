@@ -6,86 +6,349 @@ import SwiftUI
 /// defaulting to last used or `Monthly`), hero summary (with Quick Insight recap),
 /// Monthly/Period Pace drill-in, compact Spending Mix donut drill-in, Top Merchants,
 /// and Subscriptions & Recurring Radar.
+/// Uses cached on-demand fetches instead of live `@Query` arrays so tab switching stays instant.
 struct InsightsView: View {
+    @Environment(\.modelContext) private var modelContext
     @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
     @AppStorage(AppPreferences.insightsPaceReferenceKey) private var paceReferenceRaw: String = InsightsCalculations.PaceReference.budgetPace.rawValue
     @AppStorage(AppPreferences.insightsTimeframeKey) private var timeframeRaw: String = InsightsCalculations.Timeframe.monthly.rawValue
+    @AppStorage(AppPreferences.aiFeaturesEnabledKey) private var aiFeaturesEnabled: Bool = true
+    @AppStorage(AppPreferences.cardTrackingEnabledKey) private var cardTrackingEnabled: Bool = false
 
-    @Query(sort: \Transaction.occurredAt, order: .reverse)
-    private var allTransactions: [Transaction]
+    @State private var periodOffset: Int
+    @State private var activeDestination: InsightsDestination?
+    @State private var cached: InsightsSnapshot = .empty
+    @State private var loadedDataVersion: Int = -1
+    @State private var refreshNonce: Int = 0
 
-    @Query private var budgetRules: [BudgetRule]
+    private let isPushedSnapshot: Bool
 
-    @Query(sort: \RecurringExpense.nextDueDate)
-    private var recurringExpenses: [RecurringExpense]
+    private enum InsightsDestination: Hashable {
+        case assistant
+        case settings
+    }
 
-    @State private var periodOffset: Int = 0
+    private struct InsightsSnapshot {
+        let summary: InsightsCalculations.PeriodSummary
+        let overallBudget: Decimal
+        let cumulativeSeries: [InsightsCalculations.DailyCumulativePoint]
+        let cutoffBucket: Int
+        let categorySlices: [InsightsCalculations.CategorySlice]
+        let topMerchantsBySpend: [InsightsCalculations.MerchantStat]
+        let topMerchantsByVisits: [InsightsCalculations.MerchantStat]
+        let radarItems: [InsightsCalculations.RadarItem]
+        let radarMonthlyEstimate: Decimal
+        let cardRows: [CardAccountDetector.CardSpendRow]
+        let cards: [CardAccount]
+
+        static let empty = InsightsSnapshot(
+            summary: InsightsCalculations.PeriodSummary(
+                totalSpent: .zero,
+                priorTotal: .zero,
+                deltaAmount: .zero,
+                deltaPercent: nil,
+                dailyAverage: .zero,
+                purchaseCount: 0,
+                recapLine: "Loading insights…"
+            ),
+            overallBudget: .zero,
+            cumulativeSeries: [],
+            cutoffBucket: 1,
+            categorySlices: [],
+            topMerchantsBySpend: [],
+            topMerchantsByVisits: [],
+            radarItems: [],
+            radarMonthlyEstimate: .zero,
+            cardRows: [],
+            cards: []
+        )
+    }
+
+    init(initialPeriodOffset: Int = 0, isPushedSnapshot: Bool = false) {
+        _periodOffset = State(initialValue: min(0, initialPeriodOffset))
+        self.isPushedSnapshot = isPushedSnapshot
+    }
+
+    private var showAssistantMenuItem: Bool {
+        aiFeaturesEnabled && FoundationModelCategorizer.isAvailable
+    }
 
     private var timeframe: InsightsCalculations.Timeframe {
-        InsightsCalculations.Timeframe(rawValue: timeframeRaw) ?? .monthly
+        if isPushedSnapshot {
+            return .monthly
+        }
+        return InsightsCalculations.Timeframe(rawValue: timeframeRaw) ?? .monthly
     }
 
     private var activePeriod: BudgetCalculations.BudgetPeriod {
         InsightsCalculations.period(for: timeframe, offset: periodOffset)
     }
 
-    private var priorPeriod: BudgetCalculations.BudgetPeriod {
-        InsightsCalculations.period(for: timeframe, offset: periodOffset - 1)
-    }
-
-    private var monthlyBudget: Decimal {
-        budgetRules.first(where: \.isOverallCap)?.monthlyLimit ?? .zero
-    }
-
-    private var overallBudget: Decimal {
-        InsightsCalculations.periodBudget(monthlyBudget: monthlyBudget, timeframe: timeframe)
-    }
-
     private var paceReference: InsightsCalculations.PaceReference {
         InsightsCalculations.PaceReference(rawValue: paceReferenceRaw) ?? .budgetPace
     }
 
-    private var summary: InsightsCalculations.PeriodSummary {
-        InsightsCalculations.periodSummary(
-            transactions: allTransactions,
-            period: activePeriod,
-            priorPeriod: priorPeriod,
-            homeCurrency: homeCurrency
-        )
+    private var diskCacheKey: String {
+        "\(timeframe.rawValue)|\(periodOffset)|\(homeCurrency)|\(paceReferenceRaw)|\(cardTrackingEnabled)"
     }
 
-    private var cumulativeSeries: [InsightsCalculations.DailyCumulativePoint] {
-        InsightsCalculations.cumulativeSeries(
-            transactions: allTransactions,
-            timeframe: timeframe,
+    private var cacheKey: String {
+        "\(diskCacheKey)|\(refreshNonce)"
+    }
+
+    var body: some View {
+        if isPushedSnapshot {
+            mainScrollContent
+                .navigationTitle(activePeriod.label)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+                .task(id: cacheKey) {
+                    loadInsights()
+                }
+        } else {
+            NavigationStack {
+                mainScrollContent
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    TabHeaderView("Insights") {
+                        NavigationLink {
+                            HistoryView(mode: .insights)
+                        } label: {
+                            TabHeaderIcon(systemName: "clock.arrow.circlepath")
+                        }
+                        .navigationLinkIndicatorVisibility(.hidden)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Insights history")
+
+                        Menu {
+                            Section("Pace Reference") {
+                                ForEach(InsightsCalculations.PaceReference.allCases) { option in
+                                    Button {
+                                        paceReferenceRaw = option.rawValue
+                                    } label: {
+                                        if paceReferenceRaw == option.rawValue {
+                                            Label(option.displayName, systemImage: "checkmark")
+                                        } else {
+                                            Text(option.displayName)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Section {
+                                if showAssistantMenuItem {
+                                    Button("Assistant", systemImage: "dog") {
+                                        activeDestination = .assistant
+                                    }
+                                }
+                                Button("Settings", systemImage: "gearshape") {
+                                    activeDestination = .settings
+                                }
+                            }
+                        } label: {
+                            TabHeaderIcon(systemName: "slider.horizontal.3")
+                        }
+                        .accessibilityLabel("Insights controls and settings")
+                    }
+                }
+                .background(AppColor.canvas)
+                .toolbar(.hidden, for: .navigationBar)
+                .onAppear {
+                    if loadedDataVersion != AppSummaryCache.currentDataVersion {
+                        refreshNonce &+= 1
+                    }
+                }
+                .onChange(of: timeframeRaw) { _, _ in
+                    periodOffset = 0
+                }
+                .task(id: cacheKey) {
+                    loadInsights()
+                }
+                .navigationDestination(item: $activeDestination) { destination in
+                    switch destination {
+                    case .assistant:
+                        AssistantView(isPushed: true)
+                    case .settings:
+                        SettingsView()
+                    }
+                }
+            }
+        }
+    }
+
+    private var mainScrollContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                InsightsHeroCard(
+                    summary: cached.summary,
+                    monthLabel: activePeriod.label,
+                    canGoNextMonth: !activePeriod.isCurrent,
+                    homeCurrency: homeCurrency,
+                    onPreviousMonth: { periodOffset -= 1 },
+                    onNextMonth: { periodOffset = min(0, periodOffset + 1) },
+                    firstPeriodLabel: timeframe.firstPeriodLabel
+                )
+
+                if !isPushedSnapshot {
+                    InsightsTimeframePicker(selectionRaw: $timeframeRaw)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionTitle(timeframe.paceNavTitle.uppercased())
+                    NavigationLink {
+                        MonthlyPaceDetailView(initialPeriodOffset: periodOffset)
+                    } label: {
+                        CumulativeSpendChartCard(
+                            points: cached.cumulativeSeries,
+                            isCurrentMonth: activePeriod.isCurrent,
+                            overallBudget: cached.overallBudget,
+                            homeCurrency: homeCurrency,
+                            paceReference: paceReference,
+                            timeframe: timeframe,
+                            cutoffBucketOverride: cached.cutoffBucket,
+                            showChevron: true,
+                            allowScrubbing: false
+                        )
+                    }
+                    .navigationLinkIndicatorVisibility(.hidden)
+                    .buttonStyle(.plain)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionTitle("SPENDING MIX")
+                    NavigationLink {
+                        CategorySpendDetailView(initialPeriodOffset: periodOffset)
+                    } label: {
+                        CategoryPieChartCard(
+                            slices: cached.categorySlices,
+                            totalSpent: cached.summary.totalSpent,
+                            overallBudget: cached.overallBudget,
+                            homeCurrency: homeCurrency,
+                            style: .compact,
+                            showChevron: true
+                        )
+                    }
+                    .navigationLinkIndicatorVisibility(.hidden)
+                    .buttonStyle(.plain)
+                }
+
+                if cardTrackingEnabled && !cached.cardRows.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        sectionTitle("SPENDING BY CARD")
+                        CardBreakdownCard(
+                            rows: cached.cardRows,
+                            cards: cached.cards,
+                            homeCurrency: homeCurrency
+                        )
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionTitle("TOP MERCHANTS")
+                    TopMerchantsCard(
+                        bySpend: cached.topMerchantsBySpend,
+                        byVisits: cached.topMerchantsByVisits,
+                        homeCurrency: homeCurrency
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionTitle("SUBSCRIPTIONS & RECURRING")
+                    InsightsRecurringCard(
+                        items: cached.radarItems,
+                        monthlyEstimate: cached.radarMonthlyEstimate,
+                        homeCurrency: homeCurrency
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(AppMetrics.screenMargin)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppColor.canvas)
+    }
+
+    private func loadInsights() {
+        let tf = timeframe
+        let period = activePeriod
+        let priorPeriod = InsightsCalculations.period(for: tf, offset: periodOffset - 1)
+        let currency = homeCurrency
+        let currentVersion = AppSummaryCache.currentDataVersion
+        let key = diskCacheKey
+
+        // Hydrate immediately from on-device cache so frame 1 shows real numbers and charts.
+        if let stored = AppSummaryCache.loadInsights(key: key) {
+            let loadedCards: [CardAccount] = (cardTrackingEnabled && cached.cards.isEmpty)
+                ? ((try? modelContext.fetch(FetchDescriptor<CardAccount>(sortBy: [SortDescriptor(\.displayName)]))) ?? [])
+                : cached.cards
+            cached = InsightsSnapshot(
+                summary: stored.summary,
+                overallBudget: stored.overallBudget,
+                cumulativeSeries: stored.cumulativeSeries,
+                cutoffBucket: stored.cutoffBucket,
+                categorySlices: stored.categorySlices,
+                topMerchantsBySpend: stored.topMerchantsBySpend,
+                topMerchantsByVisits: stored.topMerchantsByVisits,
+                radarItems: stored.radarItems,
+                radarMonthlyEstimate: stored.radarMonthlyEstimate,
+                cardRows: stored.cardRows,
+                cards: loadedCards
+            )
+            if stored.dataVersion == currentVersion {
+                loadedDataVersion = currentVersion
+                return
+            }
+        }
+
+        // One-shot fetch avoids live SwiftData observation overhead during tab switches.
+        // Scope transactions to the widest window needed (active/prior period, 180-day radar,
+        // and 6-month historical pace) instead of scanning the entire database forever.
+        let cal = Calendar.current
+        let earliestRadar = cal.date(byAdding: .day, value: -190, to: Date()) ?? priorPeriod.start
+        let earliestHist = cal.date(byAdding: .month, value: -7, to: period.start) ?? priorPeriod.start
+        let lowerBound = min(priorPeriod.start, min(earliestRadar, earliestHist))
+
+        var txDescriptor = FetchDescriptor<Transaction>(
+            predicate: #Predicate { $0.occurredAt >= lowerBound },
+            sortBy: [SortDescriptor(\.occurredAt, order: .reverse)]
+        )
+        txDescriptor.fetchLimit = 2500
+
+        let scopedTransactions = (try? modelContext.fetch(txDescriptor)) ?? []
+        let budgetRules = (try? modelContext.fetch(FetchDescriptor<BudgetRule>())) ?? []
+        let recurringExpenses = (try? modelContext.fetch(FetchDescriptor<RecurringExpense>(sortBy: [SortDescriptor(\.nextDueDate)]))) ?? []
+
+        let monthlyBudget = budgetRules.first(where: \.isOverallCap)?.monthlyLimit ?? .zero
+        let overallBudget = InsightsCalculations.periodBudget(monthlyBudget: monthlyBudget, timeframe: tf)
+
+        let summary = InsightsCalculations.periodSummary(
+            transactions: scopedTransactions,
+            period: period,
+            priorPeriod: priorPeriod,
+            homeCurrency: currency
+        )
+
+        let cumulativeSeries = InsightsCalculations.cumulativeSeries(
+            transactions: scopedTransactions,
+            timeframe: tf,
             periodOffset: periodOffset,
             monthlyBudget: monthlyBudget,
-            homeCurrency: homeCurrency
+            homeCurrency: currency
         )
-    }
 
-    private var cutoffBucket: Int {
-        InsightsCalculations.currentBucketNumber(
-            timeframe: timeframe,
-            period: activePeriod,
+        let cutoffBucket = InsightsCalculations.currentBucketNumber(
+            timeframe: tf,
+            period: period,
             bucketCount: cumulativeSeries.count
         )
-    }
 
-    private var scaledRules: [BudgetRule] {
-        budgetRules
-    }
-
-    private var categorySlices: [InsightsCalculations.CategorySlice] {
-        let base = InsightsCalculations.categorySlices(
-            transactions: allTransactions,
-            rules: scaledRules,
-            period: activePeriod,
-            homeCurrency: homeCurrency
+        let baseSlices = InsightsCalculations.categorySlices(
+            transactions: scopedTransactions,
+            rules: budgetRules,
+            period: period,
+            homeCurrency: currency
         )
-        guard timeframe != .monthly else { return base }
-        return base.map { slice in
-            let scaledLimit = InsightsCalculations.periodBudget(monthlyBudget: slice.budgetLimit, timeframe: timeframe)
+        let categorySlices: [InsightsCalculations.CategorySlice] = tf == .monthly ? baseSlices : baseSlices.map { slice in
+            let scaledLimit = InsightsCalculations.periodBudget(monthlyBudget: slice.budgetLimit, timeframe: tf)
             return InsightsCalculations.CategorySlice(
                 id: slice.id,
                 categoryID: slice.categoryID,
@@ -98,126 +361,70 @@ struct InsightsView: View {
                 colorIndex: slice.colorIndex
             )
         }
-    }
 
-    private var topMerchantsBySpend: [InsightsCalculations.MerchantStat] {
-        InsightsCalculations.topMerchants(
-            transactions: allTransactions,
-            period: activePeriod,
-            homeCurrency: homeCurrency,
+        let topBySpend = InsightsCalculations.topMerchants(
+            transactions: scopedTransactions,
+            period: period,
+            homeCurrency: currency,
             sortByVisits: false,
             limit: 5
         )
-    }
-
-    private var topMerchantsByVisits: [InsightsCalculations.MerchantStat] {
-        InsightsCalculations.topMerchants(
-            transactions: allTransactions,
-            period: activePeriod,
-            homeCurrency: homeCurrency,
+        let topByVisits = InsightsCalculations.topMerchants(
+            transactions: scopedTransactions,
+            period: period,
+            homeCurrency: currency,
             sortByVisits: true,
             limit: 5
         )
-    }
-
-    private var radar: (items: [InsightsCalculations.RadarItem], monthlyEstimate: Decimal) {
-        InsightsCalculations.recurringRadar(
+        let radar = InsightsCalculations.recurringRadar(
             manualExpenses: recurringExpenses,
-            transactions: allTransactions,
-            homeCurrency: homeCurrency
+            transactions: scopedTransactions,
+            homeCurrency: currency
         )
-    }
+        let cards: [CardAccount] = cardTrackingEnabled
+            ? ((try? modelContext.fetch(FetchDescriptor<CardAccount>(sortBy: [SortDescriptor(\.displayName)]))) ?? [])
+            : []
+        let cardRows: [CardAccountDetector.CardSpendRow] = cardTrackingEnabled
+            ? CardAccountDetector.spendingRows(
+                cards: cards,
+                transactions: scopedTransactions,
+                period: period,
+                homeCurrency: currency,
+                includeUnassigned: true
+            )
+            : []
 
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                TabHeaderView("Insights") {
-                    TabHeaderSettingsButton()
-                }
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        InsightsHeroCard(
-                            summary: summary,
-                            monthLabel: activePeriod.label,
-                            canGoNextMonth: !activePeriod.isCurrent,
-                            homeCurrency: homeCurrency,
-                            onPreviousMonth: { periodOffset -= 1 },
-                            onNextMonth: { periodOffset = min(0, periodOffset + 1) },
-                            firstPeriodLabel: timeframe.firstPeriodLabel
-                        )
-
-                        InsightsTimeframePicker(selectionRaw: $timeframeRaw)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            sectionTitle(timeframe.paceNavTitle.uppercased())
-                            NavigationLink {
-                                MonthlyPaceDetailView(initialPeriodOffset: periodOffset)
-                            } label: {
-                                CumulativeSpendChartCard(
-                                    points: cumulativeSeries,
-                                    isCurrentMonth: activePeriod.isCurrent,
-                                    overallBudget: overallBudget,
-                                    homeCurrency: homeCurrency,
-                                    paceReference: paceReference,
-                                    timeframe: timeframe,
-                                    cutoffBucketOverride: cutoffBucket,
-                                    showChevron: true,
-                                    allowScrubbing: false
-                                )
-                            }
-                            .navigationLinkIndicatorVisibility(.hidden)
-                            .buttonStyle(.plain)
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            sectionTitle("SPENDING MIX")
-                            NavigationLink {
-                                CategorySpendDetailView(initialPeriodOffset: periodOffset)
-                            } label: {
-                                CategoryPieChartCard(
-                                    slices: categorySlices,
-                                    totalSpent: summary.totalSpent,
-                                    overallBudget: overallBudget,
-                                    homeCurrency: homeCurrency,
-                                    style: .compact,
-                                    showChevron: true
-                                )
-                            }
-                            .navigationLinkIndicatorVisibility(.hidden)
-                            .buttonStyle(.plain)
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            sectionTitle("TOP MERCHANTS")
-                            TopMerchantsCard(
-                                bySpend: topMerchantsBySpend,
-                                byVisits: topMerchantsByVisits,
-                                homeCurrency: homeCurrency
-                            )
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            sectionTitle("SUBSCRIPTIONS & RECURRING")
-                            InsightsRecurringCard(
-                                items: radar.items,
-                                monthlyEstimate: radar.monthlyEstimate,
-                                homeCurrency: homeCurrency
-                            )
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(AppMetrics.screenMargin)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(AppColor.canvas)
-            }
-            .background(AppColor.canvas)
-            .toolbar(.hidden, for: .navigationBar)
-            .onChange(of: timeframeRaw) { _, _ in
-                periodOffset = 0
-            }
-        }
+        cached = InsightsSnapshot(
+            summary: summary,
+            overallBudget: overallBudget,
+            cumulativeSeries: cumulativeSeries,
+            cutoffBucket: cutoffBucket,
+            categorySlices: categorySlices,
+            topMerchantsBySpend: topBySpend,
+            topMerchantsByVisits: topByVisits,
+            radarItems: radar.items,
+            radarMonthlyEstimate: radar.monthlyEstimate,
+            cardRows: cardRows,
+            cards: cards
+        )
+        loadedDataVersion = currentVersion
+        AppSummaryCache.saveInsights(
+            .init(
+                dataVersion: currentVersion,
+                cachedAt: Date(),
+                summary: summary,
+                overallBudget: overallBudget,
+                cumulativeSeries: cumulativeSeries,
+                cutoffBucket: cutoffBucket,
+                categorySlices: categorySlices,
+                topMerchantsBySpend: topBySpend,
+                topMerchantsByVisits: topByVisits,
+                radarItems: radar.items,
+                radarMonthlyEstimate: radar.monthlyEstimate,
+                cardRows: cardRows
+            ),
+            for: key
+        )
     }
 
     private func sectionTitle(_ title: String) -> some View {

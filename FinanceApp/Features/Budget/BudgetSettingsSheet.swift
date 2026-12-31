@@ -20,6 +20,7 @@ struct BudgetSettingsSheet: View {
     @AppStorage(AppPreferences.paydayBudgetAmountKey) private var paydayBudgetRaw: String = ""
     @AppStorage(AppPreferences.surplusAutoSaveEnabledKey) private var surplusAutoSaveEnabled: Bool = false
     @AppStorage(AppPreferences.surplusGoalAmountKey) private var surplusGoalRaw: String = ""
+    @AppStorage(AppPreferences.homeHeroDisplayModeKey) private var heroDisplayMode: String = "remaining"
 
     @Query private var budgetRules: [BudgetRule]
 
@@ -75,11 +76,11 @@ struct BudgetSettingsSheet: View {
     private var sheetHeight: CGFloat {
         let base: CGFloat
         if !pacingEnabled {
-            base = 486
+            base = 550
         } else if selectedMode == .payday {
-            base = frequency == .semimonthly ? 656 : 702
+            base = frequency == .semimonthly ? 720 : 766
         } else {
-            base = 566
+            base = 630
         }
         return allocationOverage > 0 ? base + 74 : base
     }
@@ -209,6 +210,23 @@ struct BudgetSettingsSheet: View {
                         AppToggleRow(title: "Pacing marker", isOn: $pacingEnabled)
                             .padding(.horizontal, 14)
                             .frame(minHeight: 46)
+
+                        HStack {
+                            Text("Hero display")
+                                .font(.footnote)
+                                .foregroundStyle(AppColor.inkSecondary)
+                            Spacer()
+                            Picker("Hero display", selection: $heroDisplayMode) {
+                                Text("Remaining").tag("remaining")
+                                Text("Spent").tag("spent")
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 190)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 46)
+
+                        Divider().overlay(AppColor.hairline)
 
                         if pacingEnabled {
                             Divider().overlay(AppColor.hairline)
@@ -443,6 +461,7 @@ struct BudgetSettingsSheet: View {
         }
         BudgetCalculations.reconcileOtherBudget(overallCap: finalCap, rules: budgetRules)
         try? modelContext.save()
+        WidgetSnapshotStore.buildAndSave(container: modelContext.container)
         dismiss()
     }
 }

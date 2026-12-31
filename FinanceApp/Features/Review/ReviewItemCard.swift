@@ -10,11 +10,16 @@ struct ReviewItemCard: View {
     @Query(sort: \Category.sortOrder)
     private var categories: [Category]
 
+    @AppStorage(AppPreferences.aiFeaturesEnabledKey) private var aiFeaturesEnabled: Bool = true
+
     @State private var didInitFields: Bool = false
     @State private var editedMerchant: String = ""
     @State private var editedAmountText: String = ""
     @State private var editedDirection: TransactionDirection = .purchase
     @State private var editedCategoryName: String = "Other"
+    @State private var isExtractingWithAI: Bool = false
+    @State private var aiExtractStatus: String?
+    @State private var aiExtractIsWarning: Bool = false
 
     private let editableDirections: [TransactionDirection] = [
         .purchase, .refund, .income, .cardPayment, .transfer, .declined
@@ -161,6 +166,45 @@ struct ReviewItemCard: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
+                    if let aiExtractStatus {
+                        Text(aiExtractStatus)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(aiExtractIsWarning ? AppColor.budgetOrange : AppColor.sage)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    if aiFeaturesEnabled,
+                       FoundationModelConfidenceChecker.isAvailable,
+                       let event = tx.sourceEvents?.first {
+                        Button {
+                            Task { await extractWithAI(tx: tx, event: event) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isExtractingWithAI {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Extracting…")
+                                } else {
+                                    Image(systemName: "sparkles")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppColor.sage)
+                                    Text("Extract with AI")
+                                }
+                            }
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(AppColor.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 40)
+                            .background(AppColor.inset, in: RoundedRectangle(cornerRadius: AppMetrics.buttonRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppMetrics.buttonRadius, style: .continuous)
+                                    .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isExtractingWithAI)
+                    }
+
                     actionButtons(
                         primary: "Approve",
                         secondary: "Ignore",
@@ -178,6 +222,27 @@ struct ReviewItemCard: View {
                         },
                         onSecondary: { await run { try await $0.discardReviewItem(id: item.id) } }
                     )
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("This item was already processed or removed.")
+                        .font(.caption)
+                        .foregroundStyle(AppColor.inkSecondary)
+
+                    Button {
+                        Task { await run { try await $0.discardReviewItem(id: item.id) } }
+                    } label: {
+                        Text("Dismiss")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(AppColor.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 40)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppMetrics.buttonRadius, style: .continuous)
+                                    .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                            )
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -321,6 +386,78 @@ struct ReviewItemCard: View {
                             .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
                     )
             }
+        }
+    }
+
+    private func extractWithAI(tx: Transaction, event: RawCaptureEvent) async {
+        isExtractingWithAI = true
+        aiExtractStatus = nil
+        aiExtractIsWarning = false
+        defer { isExtractingWithAI = false }
+
+        let cleaned = BoilerplateStripper.clean(event.rawBody)
+        let sourceText = cleaned.isEmpty ? event.combinedDisplayText : cleaned
+        guard let extracted = await FoundationModelConfidenceChecker.extractDetails(
+            cleanedText: sourceText,
+            sourceApp: event.sourceAppOrSender,
+            rawTitle: event.title
+        ) else {
+            aiExtractStatus = "Couldn't extract details from this alert."
+            aiExtractIsWarning = true
+            return
+        }
+
+        guard extracted.isRealTransaction else {
+            let reason = extracted.note.isEmpty ? "promo, balance, or non-transaction" : extracted.note
+            aiExtractStatus = "AI flagged: \(reason)"
+            aiExtractIsWarning = true
+            return
+        }
+
+        var updatedFields: [String] = []
+
+        if let aiMerchant = extracted.merchant, !aiMerchant.isEmpty {
+            let catalogMatch = MerchantCategorizer.match(for: aiMerchant)
+            let displayName = catalogMatch.canonicalName ?? MerchantNormalizer.cleanDisplayName(for: aiMerchant)
+            editedMerchant = displayName
+            updatedFields.append("name")
+
+            if catalogMatch.category != "Other",
+               categories.contains(where: { $0.name == catalogMatch.category }) {
+                editedCategoryName = catalogMatch.category
+                updatedFields.append("category")
+            } else if let aiCat = await FoundationModelCategorizer.suggest(
+                rawMerchant: aiMerchant,
+                amount: extracted.amount ?? tx.amount,
+                currencyCode: extracted.currencyCode ?? tx.currencyCode,
+                contextSnippet: sourceText,
+                sourceApp: event.sourceAppOrSender,
+                cardHint: tx.cardHint,
+                rawTitle: event.title,
+                occurredAt: tx.occurredAt,
+                availableCategories: categories.map(\.name)
+            ), categories.contains(where: { $0.name == aiCat.categoryName }) {
+                editedCategoryName = aiCat.categoryName
+                updatedFields.append("category")
+            }
+        }
+
+        if let aiAmount = extracted.amount, aiAmount > 0 {
+            editedAmountText = NSDecimalNumber(decimal: aiAmount).stringValue
+            updatedFields.append("amount")
+        }
+
+        if let aiDirection = extracted.direction, editableDirections.contains(aiDirection) {
+            editedDirection = aiDirection
+            updatedFields.append("type")
+        }
+
+        if updatedFields.isEmpty {
+            aiExtractStatus = "No clearer details found."
+            aiExtractIsWarning = true
+        } else {
+            aiExtractStatus = "Updated \(updatedFields.joined(separator: ", ")) via AI — review and tap Approve."
+            aiExtractIsWarning = false
         }
     }
 

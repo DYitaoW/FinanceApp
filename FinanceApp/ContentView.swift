@@ -4,15 +4,15 @@ import SwiftUI
 enum AppTab: Hashable {
     case home
     case insights
-    case assistant
     case transactions
+    case assistant
 }
 
-/// 3-tab shell (`Home · Insights · Transactions`), dynamically expanding to 4 tabs
-/// with `Assistant` whenever AI features are enabled in Settings and supported on device.
-/// Settings is accessible from the top header of every tab.
+/// Native `TabView` shell (`Home · Insights · Transactions`, plus attached `Assistant` when
+/// AI features are enabled, available on device, and not hidden from the dock in Settings).
 struct ContentView: View {
     @AppStorage(AppPreferences.aiFeaturesEnabledKey) private var aiFeaturesEnabled: Bool = true
+    @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
 
     @Query(
         filter: #Predicate<ReviewItem> { $0.statusRaw == "open" }
@@ -21,8 +21,11 @@ struct ContentView: View {
 
     @State private var selectedTab: AppTab = .home
     @State private var focusedTransactionDay: Date?
+    @State private var quickAddSheetPresented: Bool = false
+    @State private var quickScanSheetPresented: Bool = false
+    @State private var quickAssistantSheetPresented: Bool = false
 
-    private var showAssistantTab: Bool {
+    private var canShowAssistant: Bool {
         aiFeaturesEnabled && FoundationModelCategorizer.isAvailable
     }
 
@@ -34,16 +37,10 @@ struct ContentView: View {
                     selectedTab = .transactions
                 })
             }
-            .badge(openReviews.count)
+            .badge(ReviewItem.visibleOpenItems(from: openReviews).count)
 
             Tab("Insights", systemImage: "chart.line.uptrend.xyaxis", value: AppTab.insights) {
                 InsightsView()
-            }
-
-            if showAssistantTab {
-                Tab("Assistant", systemImage: "sparkles", value: AppTab.assistant) {
-                    AssistantView()
-                }
             }
 
             Tab("Transactions", systemImage: "list.bullet.rectangle", value: AppTab.transactions) {
@@ -51,10 +48,43 @@ struct ContentView: View {
             }
         }
         .tint(AppColor.sage)
-        .onChange(of: showAssistantTab) { _, isVisible in
-            if !isVisible && selectedTab == .assistant {
-                selectedTab = .home
+        .onOpenURL { url in
+            handleDeepLink(url)
+        }
+        .sheet(isPresented: $quickAddSheetPresented) {
+            AddExpenseSheet(defaultDate: Date(), homeCurrency: homeCurrency)
+        }
+        .sheet(isPresented: $quickScanSheetPresented) {
+            ReceiptScannerSheet(homeCurrency: homeCurrency)
+        }
+        .sheet(isPresented: $quickAssistantSheetPresented) {
+            NavigationStack {
+                AssistantView(isPushed: true)
             }
+        }
+    }
+
+    private func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "kandy" else { return }
+        switch url.host?.lowercased() {
+        case "home":
+            selectedTab = .home
+        case "insights":
+            selectedTab = .insights
+        case "transactions":
+            selectedTab = .transactions
+        case "assistant":
+            if canShowAssistant { quickAssistantSheetPresented = true }
+        case "add":
+            selectedTab = .home
+            quickAddSheetPresented = true
+        case "scan":
+            selectedTab = .home
+            quickScanSheetPresented = true
+        case "review":
+            selectedTab = .transactions
+        default:
+            break
         }
     }
 }

@@ -44,4 +44,29 @@ final class ReviewItem {
         get { ReviewStatus(rawValue: statusRaw) ?? .open }
         set { statusRaw = newValue.rawValue }
     }
+
+    /// True only when this review item is open and attached to a live, non-archived transaction.
+    var isActionable: Bool {
+        guard status == .open, let tx = transaction else { return false }
+        return tx.verificationState != .discarded && tx.verificationState != .mergedArchive
+    }
+
+    /// Filters out orphaned/archived/discarded review items and collapses duplicate open
+    /// review entries pointing to the same transaction (keeping the newest item).
+    static func visibleOpenItems(from items: [ReviewItem]) -> [ReviewItem] {
+        var seenTransactionIDs = Set<UUID>()
+        let sorted = items
+            .filter(\.isActionable)
+            .sorted { $0.createdAt > $1.createdAt }
+
+        var result: [ReviewItem] = []
+        result.reserveCapacity(sorted.count)
+        for item in sorted {
+            guard let txID = item.transaction?.id else { continue }
+            if seenTransactionIDs.insert(txID).inserted {
+                result.append(item)
+            }
+        }
+        return result
+    }
 }

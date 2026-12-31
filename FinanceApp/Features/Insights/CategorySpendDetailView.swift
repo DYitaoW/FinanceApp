@@ -85,7 +85,9 @@ struct CategorySpendDetailView: View {
                     totalSpent: totalSpent,
                     overallBudget: overallBudget,
                     homeCurrency: homeCurrency,
-                    style: .expanded
+                    style: .expanded,
+                    transactions: allTransactions,
+                    period: activePeriod
                 )
             }
             .frame(maxWidth: .infinity, alignment: .leading)

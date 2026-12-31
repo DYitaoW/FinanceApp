@@ -9,10 +9,13 @@ struct SettingsView: View {
 
     @AppStorage(AppPreferences.faceIDEnabledKey) private var faceIDEnabled: Bool = false
     @AppStorage(AppPreferences.aiFeaturesEnabledKey) private var aiFeaturesEnabled: Bool = true
+    @AppStorage(AppPreferences.homeHeroDisplayModeKey) private var heroDisplayMode: String = "remaining"
+    @AppStorage(AppPreferences.cardTrackingEnabledKey) private var cardTrackingEnabled: Bool = false
 
-    @Query private var allEvents: [RawCaptureEvent]
-    @Query private var merchantAliases: [MerchantAlias]
-    @Query private var transactions: [Transaction]
+    @State private var eventCount: Int = 0
+    @State private var merchantAliasCount: Int = 0
+    @State private var transactionCount: Int = 0
+    @State private var cardAccountCount: Int = 0
 
     @State private var statusMessage: String?
     @State private var lockHelper = AppLockManager()
@@ -52,7 +55,7 @@ struct SettingsView: View {
                                 icon: "bolt.badge.checkmark",
                                 title: "Capture Sources",
                                 subtitle: "Alerts & Apple Pay setup",
-                                trailing: "\(allEvents.count)",
+                                trailing: "\(eventCount)",
                                 tint: AppColor.sage
                             )
                         }
@@ -62,13 +65,28 @@ struct SettingsView: View {
                     // Merchants & Local Data Section
                     settingsSection("MERCHANTS & DATA") {
                         NavigationLink {
+                            CardsAccountsView()
+                        } label: {
+                            settingsRow(
+                                icon: "creditcard",
+                                title: "Cards & Accounts",
+                                subtitle: cardTrackingEnabled ? "Spending tracked per account" : "Optional · Off",
+                                trailing: "\(cardAccountCount)",
+                                tint: cardTrackingEnabled ? AppColor.sage : AppColor.inkPrimary
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().overlay(AppColor.hairline).padding(.leading, 62)
+
+                        NavigationLink {
                             MerchantRulesView()
                         } label: {
                             settingsRow(
                                 icon: "storefront",
                                 title: "Merchant Rules",
                                 subtitle: "Add or remove learned rules",
-                                trailing: "\(merchantAliases.count)",
+                                trailing: "\(merchantAliasCount)",
                                 tint: AppColor.inkPrimary
                             )
                         }
@@ -83,7 +101,7 @@ struct SettingsView: View {
                                 icon: "externaldrive",
                                 title: "Backup & Export",
                                 subtitle: "Save, CSV export, restore",
-                                trailing: "\(transactions.count)",
+                                trailing: "\(transactionCount)",
                                 tint: AppColor.inkPrimary
                             )
                         }
@@ -96,9 +114,38 @@ struct SettingsView: View {
                         statusMessage: $statusMessage
                     )
 
+                    // Home Display Preference
+                    settingsSection("HOME DISPLAY") {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(AppColor.inset)
+                                    .frame(width: 36, height: 36)
+                                Image(systemName: "chart.bar")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(AppColor.sage)
+                            }
+
+                            Text("Hero amount")
+                                .font(.appMerchant)
+                                .foregroundStyle(AppColor.inkPrimary)
+
+                            Spacer(minLength: 8)
+
+                            Picker("Hero amount", selection: $heroDisplayMode) {
+                                Text("Remaining").tag("remaining")
+                                Text("Spent").tag("spent")
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 170)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                    }
+
                     // Apple Intelligence Section
                     settingsSection("APPLE INTELLIGENCE") {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 12) {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -109,39 +156,56 @@ struct SettingsView: View {
                                         .foregroundStyle((aiFeaturesEnabled && FoundationModelCategorizer.isAvailable) ? AppColor.sage : AppColor.inkTertiary)
                                 }
 
-                                AppToggleRow(title: "AI features & Assistant tab", isOn: $aiFeaturesEnabled)
+                                AppToggleRow(title: "AI features", isOn: $aiFeaturesEnabled)
                                     .disabled(!FoundationModelCategorizer.isAvailable)
                                     .opacity(FoundationModelCategorizer.isAvailable ? 1.0 : 0.5)
                             }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
 
                             if !FoundationModelCategorizer.isAvailable {
                                 Text("Apple Intelligence unavailable on this device.")
                                     .font(.caption2)
                                     .foregroundStyle(AppColor.inkTertiary)
-                                    .padding(.leading, 48)
-                                    .padding(.bottom, 2)
+                                    .padding(.leading, 62)
+                                    .padding(.bottom, 10)
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
                     }
 
                     // Privacy Section
-                    settingsSection("PRIVACY") {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(AppColor.inset)
-                                    .frame(width: 36, height: 36)
-                                Image(systemName: lockHelper.biometryIconName)
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(faceIDEnabled ? AppColor.sage : AppColor.inkPrimary)
-                            }
+                    settingsSection("PRIVACY & WIDGETS") {
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(AppColor.inset)
+                                        .frame(width: 36, height: 36)
+                                    Image(systemName: lockHelper.biometryIconName)
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle(faceIDEnabled ? AppColor.sage : AppColor.inkPrimary)
+                                }
 
-                            AppToggleRow(title: "\(lockHelper.biometryLabel) lock", isOn: faceIDBinding)
+                                AppToggleRow(title: "\(lockHelper.biometryLabel) lock", isOn: faceIDBinding)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+
+                            Divider().overlay(AppColor.hairline).padding(.leading, 62)
+
+                            NavigationLink {
+                                WidgetGalleryView()
+                            } label: {
+                                settingsRow(
+                                    icon: "square.grid.2x2",
+                                    title: "Widgets & Live Activities",
+                                    subtitle: "Preview sizes & privacy mode",
+                                    trailing: nil,
+                                    tint: AppColor.sage
+                                )
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
                     }
 
                     if let statusMessage {
@@ -179,8 +243,21 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppColor.canvas)
         .navigationTitle("Settings")
+        .onAppear {
+            loadCounts()
+        }
+        .task {
+            loadCounts()
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+    }
+
+    private func loadCounts() {
+        eventCount = (try? modelContext.fetchCount(FetchDescriptor<RawCaptureEvent>())) ?? 0
+        merchantAliasCount = (try? modelContext.fetchCount(FetchDescriptor<MerchantAlias>())) ?? 0
+        transactionCount = (try? modelContext.fetchCount(FetchDescriptor<Transaction>())) ?? 0
+        cardAccountCount = (try? modelContext.fetchCount(FetchDescriptor<CardAccount>())) ?? 0
     }
 
     private func settingsSection<Content: View>(

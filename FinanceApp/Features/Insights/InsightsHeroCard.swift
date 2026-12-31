@@ -26,15 +26,26 @@ struct InsightsHeroCard: View {
 
                 deltaPill
             }
+            .frame(minHeight: 26)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(BudgetCalculations.compactCurrency(summary.totalSpent, code: homeCurrency))
-                    .font(.appDisplay(38))
-                    .monospacedDigit()
-                    .foregroundStyle(AppColor.inkPrimary)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(formatCurrency(summary.totalSpent, code: homeCurrency))
+                        .font(.appDisplay(38))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.62)
+                        .foregroundStyle(AppColor.inkPrimary)
+
+                    Text("Spent")
+                        .font(.title3.weight(.regular))
+                        .foregroundStyle(AppColor.inkSecondary)
+
+                    Spacer(minLength: 0)
+                }
 
                 HStack(spacing: 8) {
-                    Text("\(BudgetCalculations.compactCurrency(summary.dailyAverage, code: homeCurrency))/day avg")
+                    Text("\(formatCurrency(summary.dailyAverage, code: homeCurrency))/day avg")
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(AppColor.inkSecondary)

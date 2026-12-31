@@ -23,41 +23,110 @@ nonisolated enum PreFilter {
 
     private static let otpKeywords: [String] = [
         "verification code",
+        "verify your",
         "one-time password",
         "one-time passcode",
         "one time passcode",
+        "one-time code",
+        "one time code",
         "security code",
         "passcode is",
-        "2fa code",
+        "passcode:",
+        "code is",
+        "code:",
+        "verification pin",
+        "two-factor",
+        "two factor",
         "do not share this code",
+        "don't share this code",
+        "never share this code",
+        "do not share this otp",
+        "don't share this otp",
         "sign-in attempt",
+        "sign in attempt",
+        "login attempt",
         "login code",
-        "authentication code"
+        "authentication code",
+        "access code",
+        "reset code",
+        "confirmation code",
+        "authorization code",
+        "temporary code",
+        "temp code",
+        "code to verify",
+        "passcode to sign in"
     ]
+
+    /// Matches standalone 2FA/OTP/MFA acronyms without matching inside unrelated words (e.g. "hotspot").
+    private static let otpAcronymRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"\b(?:otp|2fa|mfa)\b"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Matches a bare 5–8 digit code with no currency symbol prefix/suffix and no decimal separator.
+    private static let standaloneCodeRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?<![\$€£¥.,\d])\b\d{5,8}\b(?![.,\d])"#,
+        options: []
+    )
 
     private static let nonPurchaseAlerts: [String] = [
         "new device signed in",
+        "unrecognized sign-in",
         "password was changed",
         "password changed",
+        "password reset",
+        "email address was changed",
+        "phone number was changed",
+        "card has been locked",
+        "card is locked",
+        "card unlocked",
+        "card activated",
+        "card is on the way",
         "your monthly statement is ready",
         "statement is now available",
         "statement is ready",
         "estatements are ready",
         "paperless statement",
         "auto-pay is scheduled",
+        "autopay is scheduled",
         "payment due reminder",
-        "minimum payment due"
+        "payment is due",
+        "minimum payment due",
+        "daily balance summary",
+        "weekly balance summary",
+        "your available balance is",
+        "your current balance is",
+        "balance alert",
+        "low balance",
+        "out for delivery",
+        "has shipped",
+        "package delivered",
+        "tracking number",
+        "rate your experience",
+        "how did we do"
     ]
 
     private static let promoKeywords: [String] = [
         "earn 5x points",
         "earn 3x points",
+        "earn up to",
         "pre-approved",
         "you're invited to apply",
         "limited time offer",
         "refer a friend",
         "special financing offer",
-        "activate your bonus"
+        "activate your bonus",
+        "flash sale",
+        "free delivery on your next",
+        "on your next order",
+        "cashback offer",
+        "% off",
+        "% back",
+        "use promo code",
+        "coupon code",
+        "bonus points",
+        "sweepstakes",
+        "unsubscribe"
     ]
 
     private static let transactionVerbs: [String] = [
@@ -65,7 +134,7 @@ nonisolated enum PreFilter {
         "authorized", "authorization", "declined", "refund", "refunded",
         "credit", "deposit", "deposited", "withdrawn", "withdrawal",
         "sent you", "you sent", "received", "paid", "order total",
-        "debit", "payment of", "amount:", "total:", "at "
+        "debit", "payment of", "amount:", "total:"
     ]
 
     static func evaluate(cleanedText: String, payload: CapturePayload, defaultCurrency: String) -> PreFilterDecision {
@@ -74,7 +143,8 @@ nonisolated enum PreFilter {
             return .pass
         }
 
-        let lower = cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let trimmed = cleanedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
         if lower.isEmpty {
             return .reject(reason: "empty_text")
         }
@@ -85,16 +155,27 @@ nonisolated enum PreFilter {
             return .redactedPreview(reason: "Hidden lock-screen preview from \(payload.sourceAppOrSender)")
         }
 
-        let currencyMatches = DecimalParser.extractMatches(from: cleanedText, defaultCurrency: defaultCurrency)
+        let currencyMatches = DecimalParser.extractMatches(from: trimmed, defaultCurrency: defaultCurrency)
         let hasAmount = !currencyMatches.isEmpty
         let hasTransactionVerb = transactionVerbs.contains(where: { lower.contains($0) })
+        let fullRange = NSRange(trimmed.startIndex..., in: trimmed)
+        let hasOTPAcronym = otpAcronymRegex?.firstMatch(in: trimmed, range: fullRange) != nil
+        let hasStandaloneCode = standaloneCodeRegex?.firstMatch(in: trimmed, range: fullRange) != nil
 
-        // Reject OTP/2FA messages unless they explicitly contain a currency amount.
-        if otpKeywords.contains(where: { lower.contains($0) }) && !hasAmount {
+        // Always reject OTP / verification / 2FA alerts straight to Filtered Out, even when
+        // a 3DS check mentions a purchase amount (the real charge sends its own alert).
+        let isExplicitOTP = otpKeywords.contains(where: { lower.contains($0) }) || hasOTPAcronym
+        if isExplicitOTP {
             return .reject(reason: "otp_code")
         }
 
-        // Reject pure login / statement-ready reminders when there is no transaction verb or amount.
+        // Bare 5–8 digit code with no currency symbol and no decimals is a clear non-transaction
+        // (OTP, tracking/reference stub, PIN reset, etc.) when no real currency amount is present.
+        if hasStandaloneCode && !hasAmount {
+            return .reject(reason: "verification_code_digits")
+        }
+
+        // Reject pure login / security / shipping / statement-ready reminders unless tied to a purchase.
         if nonPurchaseAlerts.contains(where: { lower.contains($0) }) && !hasStrongPurchaseLanguage(lower) {
             return .reject(reason: "account_reminder")
         }

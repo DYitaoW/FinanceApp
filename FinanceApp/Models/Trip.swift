@@ -61,6 +61,95 @@ final class Trip {
         date >= rangeStart && date < rangeEndExclusive
     }
 
+    private nonisolated static let excludedCategoryTokens: [String] = [
+        "bills & utilities",
+        "bill",
+        "utilit",
+        "subscription",
+        "payroll",
+        "salary",
+        "rent",
+        "mortgage",
+        "insurance",
+        "income",
+        "transfers & payments"
+    ]
+
+    private nonisolated static let excludedMerchantOrNoteTokens: [String] = [
+        "payroll",
+        "salary",
+        "direct deposit",
+        "paycheck",
+        "auto-pay",
+        "autopay",
+        "recurring bill",
+        "monthly subscription",
+        "rent payment",
+        "mortgage",
+        "electric bill",
+        "water bill",
+        "gas bill",
+        "internet bill",
+        "phone bill",
+        "wireless bill"
+    ]
+
+    /// Lowercased active recurring expense names for fast matching against trip-window charges.
+    nonisolated static func normalizedRecurringNames(from expenses: [RecurringExpense]) -> Set<String> {
+        Set(
+            expenses
+                .filter(\.isActive)
+                .map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { $0.count >= 3 }
+        )
+    }
+
+    /// Returns `true` when an item represents an ongoing non-trip obligation (bills, utilities,
+    /// payroll, or monthly subscriptions) that should never be counted toward a trip's cost.
+    nonisolated static func isExcludedNonTripItem(
+        categoryName: String?,
+        merchantName: String,
+        rawMerchant: String = "",
+        note: String? = nil,
+        recurringNames: Set<String> = []
+    ) -> Bool {
+        if let cat = categoryName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !cat.isEmpty {
+            if excludedCategoryTokens.contains(where: { cat.contains($0) }) {
+                return true
+            }
+        }
+        let merchantLower = merchantName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rawLower = rawMerchant.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let noteLower = (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        if !recurringNames.isEmpty {
+            for rName in recurringNames {
+                if merchantLower == rName
+                    || merchantLower.contains(rName)
+                    || (merchantLower.count >= 4 && rName.contains(merchantLower)) {
+                    return true
+                }
+            }
+        }
+
+        return excludedMerchantOrNoteTokens.contains(where: {
+            merchantLower.contains($0) || rawLower.contains($0) || noteLower.contains($0)
+        })
+    }
+
+    /// Returns `true` when a transaction falls within the trip's dates, counts as spending,
+    /// and is not an excluded non-trip obligation (bills, utilities, payroll, subscriptions).
+    func includesTransaction(_ tx: Transaction, recurringNames: Set<String> = []) -> Bool {
+        guard contains(tx.occurredAt), tx.isCountedInSpending else { return false }
+        return !Self.isExcludedNonTripItem(
+            categoryName: tx.category?.name,
+            merchantName: tx.cleanMerchant,
+            rawMerchant: tx.rawMerchant,
+            note: tx.note,
+            recurringNames: recurringNames
+        )
+    }
+
     func isActive(on now: Date = Date()) -> Bool {
         contains(now)
     }

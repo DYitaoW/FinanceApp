@@ -6,6 +6,7 @@ import SwiftUI
 /// right below the hero card.
 struct PinCategoriesSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
 
     @AppStorage(AppPreferences.pinnedCategoryIDsKey) private var pinnedIDsRaw: String = ""
 
@@ -117,6 +118,7 @@ struct PinCategoriesSheet: View {
             set.insert(key)
         }
         pinnedIDsRaw = set.sorted().joined(separator: ",")
+        WidgetSnapshotStore.buildAndSave(container: modelContext.container)
     }
 }
 

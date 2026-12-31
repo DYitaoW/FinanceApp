@@ -108,6 +108,13 @@ nonisolated enum AppPreferences {
     static let surplusGoalAmountKey = "app.preferences.surplusGoalAmount"
     static let lastSurplusProcessedMonthKey = "app.preferences.lastSurplusProcessedMonth"
     static let faceIDEnabledKey = "app.preferences.faceIDEnabled"
+    static let hideWidgetAmountsKey = "app.preferences.hideWidgetAmounts"
+    static let homeHeroDisplayModeKey = "app.preferences.homeHeroDisplayMode"
+    static let cardTrackingEnabledKey = "app.preferences.cardTrackingEnabled"
+
+    static var isCardTrackingEnabled: Bool {
+        UserDefaults.standard.bool(forKey: cardTrackingEnabledKey)
+    }
 
     static var isAIFeaturesEnabled: Bool {
         if UserDefaults.standard.object(forKey: aiFeaturesEnabledKey) == nil {

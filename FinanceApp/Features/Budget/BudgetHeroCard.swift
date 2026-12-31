@@ -25,6 +25,7 @@ struct BudgetHeroCard: View {
     var headlineOverride: String?
     var isHeadlineOver: Bool?
     var subtext: String?
+    var displaySpent: Bool = false
 
     private var committed: Decimal {
         spent + upcomingBills
@@ -65,42 +66,28 @@ struct BudgetHeroCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let monthLabel, let onPreviousMonth, let onNextMonth {
-                HStack(alignment: .center) {
+            HStack(alignment: .center) {
+                if let monthLabel, let onPreviousMonth, let onNextMonth {
                     InlineMonthSwitcher(
                         label: monthLabel,
                         canGoNext: canGoNextMonth,
                         onPrevious: onPreviousMonth,
                         onNext: onNextMonth
                     )
-
-                    Spacer()
-
-                    statusPill
                 }
 
+                Spacer()
+
+                statusPill
+            }
+            .frame(minHeight: 26)
+
+            if let onOpenCategories {
                 cardContent
                     .contentShape(Rectangle())
-                    .onTapGesture { onOpenCategories?() }
+                    .onTapGesture { onOpenCategories() }
             } else {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(headlineOverride ?? headlineText)
-                            .font(.appDisplay(38))
-                            .monospacedDigit()
-                            .foregroundStyle((isHeadlineOver ?? isOver) ? AppColor.budgetRed : AppColor.inkPrimary)
-
-                        heroSubline
-                    }
-
-                    Spacer()
-
-                    statusPill
-                }
-
-                Spacer(minLength: 0)
-
-                barOnly
+                cardContent
             }
         }
         .padding(AppMetrics.heroPadding)
@@ -116,10 +103,23 @@ struct BudgetHeroCard: View {
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(headlineOverride ?? headlineText)
-                    .font(.appDisplay(38))
-                    .monospacedDigit()
-                    .foregroundStyle((isHeadlineOver ?? isOver) ? AppColor.budgetRed : AppColor.inkPrimary)
+                let parts = splitHeadline
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(parts.amount)
+                        .font(.appDisplay(38))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.62)
+                        .foregroundStyle(AppColor.inkPrimary)
+
+                    if !parts.suffix.isEmpty {
+                        Text(parts.suffix)
+                            .font(.title3.weight(.regular))
+                            .foregroundStyle(AppColor.inkSecondary)
+                    }
+
+                    Spacer(minLength: 0)
+                }
 
                 heroSubline
             }
@@ -135,16 +135,16 @@ struct BudgetHeroCard: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 if isCurrentMonth {
-                    Text("Today: \(BudgetCalculations.compactCurrency(max(.zero, todaySpent), code: homeCurrency))")
+                    Text("Today: \(formatCurrency(max(.zero, todaySpent), code: homeCurrency))")
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
-                        .foregroundStyle(AppColor.todaySpend)
+                        .foregroundStyle(AppColor.inkPrimary)
                 }
 
                 Spacer(minLength: 0)
 
                 if cap > 0 {
-                    Text("\(BudgetCalculations.compactCurrency(spent, code: homeCurrency)) / \(BudgetCalculations.compactCurrency(cap, code: homeCurrency))")
+                    Text("\(formatCurrency(spent, code: homeCurrency)) / \(BudgetCalculations.compactCurrency(cap, code: homeCurrency))")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(AppColor.inkSecondary)
@@ -164,9 +164,9 @@ struct BudgetHeroCard: View {
     private var barOnly: some View {
         if cap > 0 {
             PacingBarView(
-                spentFraction: BudgetCalculations.ratio(priorSpent, of: cap),
-                todayFraction: BudgetCalculations.ratio(clampedTodaySpent, of: cap),
-                reserveFraction: BudgetCalculations.ratio(upcomingBills, of: cap),
+                spentFraction: BudgetCalculations.rawFraction(priorSpent, of: cap),
+                todayFraction: BudgetCalculations.rawFraction(clampedTodaySpent, of: cap),
+                reserveFraction: BudgetCalculations.rawFraction(upcomingBills, of: cap),
                 paceFraction: paceFraction,
                 paydayFractions: paydayFractions,
                 rawFraction: rawFraction,
@@ -192,8 +192,11 @@ struct BudgetHeroCard: View {
                 .padding(.vertical, 5)
                 .background(AppColor.inset, in: Capsule())
         } else if isOver {
-            Text("Over budget")
+            Text("\(BudgetCalculations.compactCurrency(abs(flexibleLeft), code: homeCurrency)) over budget")
                 .font(.appPill)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .foregroundStyle(AppColor.budgetRed)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -219,14 +222,36 @@ struct BudgetHeroCard: View {
         }
     }
 
-    private var headlineText: String {
+    private var splitHeadline: (amount: String, suffix: String) {
+        if displaySpent {
+            return (formatCurrency(spent, code: homeCurrency), "Spent")
+        }
+        if let override = headlineOverride {
+            for token in [" left", " over", " spent", " Spent"] {
+                if override.hasSuffix(token) {
+                    let amt = String(override.dropLast(token.count))
+                    return (amt, token.trimmingCharacters(in: .whitespaces))
+                }
+            }
+            return (override, "")
+        }
         if cap <= 0 {
-            return "\(BudgetCalculations.compactCurrency(spent, code: homeCurrency)) spent"
+            return (formatCurrency(spent, code: homeCurrency), "Spent")
         }
         if flexibleLeft < 0 {
-            return "\(BudgetCalculations.compactCurrency(-flexibleLeft, code: homeCurrency)) over"
+            return (formatCurrency(-flexibleLeft, code: homeCurrency), "over")
         }
-        return "\(BudgetCalculations.compactCurrency(flexibleLeft, code: homeCurrency)) left"
+        return (formatCurrency(flexibleLeft, code: homeCurrency), "left")
+    }
+
+    private var headlineText: String {
+        if cap <= 0 {
+            return "\(formatCurrency(spent, code: homeCurrency)) spent"
+        }
+        if flexibleLeft < 0 {
+            return "\(formatCurrency(-flexibleLeft, code: homeCurrency)) over"
+        }
+        return "\(formatCurrency(flexibleLeft, code: homeCurrency)) left"
     }
 }
 

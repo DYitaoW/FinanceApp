@@ -303,12 +303,20 @@ actor IngestionCoordinator {
             modelContext.insert(rawEvent)
             try modelContext.save()
 
-            return try await processRawEvent(
+            let result = try await processRawEvent(
                 rawEvent,
                 payload: payload,
                 defaultCurrency: defaultCurrency,
                 allowOnDeviceAI: resolvedAllowAI
             )
+            // Update widgets immediately when a real transaction is created or updated
+            // (e.g. background Wallet tap or notification alert), never for filtered/duplicate items.
+            if result.transactionID != nil,
+               result.outcome != .filteredOut,
+               result.outcome != .duplicateRawIgnored {
+                WidgetSnapshotStore.buildAndSaveNow(container: modelContext.container)
+            }
+            return result
         } catch {
             return IngestionResult(
                 rawEventID: nil,
@@ -413,6 +421,7 @@ actor IngestionCoordinator {
         item.status = .resolved
         item.resolvedAt = Date()
         if let tx = item.transaction {
+            closeSiblingOpenReviewItems(for: tx, status: .resolved, resolvedAt: item.resolvedAt ?? Date(), excludingID: item.id)
             if let editedMerchant {
                 let trimmed = editedMerchant.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
@@ -434,9 +443,12 @@ actor IngestionCoordinator {
             tx.isCategoryAISuggested = false
             tx.updatedAt = Date()
 
-            // Auto-learn merchants after 2 manual approvals of the same pattern.
+            // Auto-learn merchants after 2 manual approvals of the same pattern,
+            // but NEVER bind a rule to the notification's sender/bank app name.
+            let senderNorm = MerchantNormalizer.normalizedPattern(for: tx.sourceEvents?.first?.sourceAppOrSender ?? "")
             let pattern = MerchantNormalizer.normalizedPattern(for: tx.rawMerchant.isEmpty ? tx.cleanMerchant : tx.rawMerchant)
-            if !pattern.isEmpty {
+            let isSenderFallback = !senderNorm.isEmpty && pattern == senderNorm
+            if !pattern.isEmpty && !isSenderFallback {
                 let count = Self.incrementAutoLearnCount(for: pattern)
                 if let alias = tx.merchantAlias {
                     if count >= 2 || editedCategoryName != nil || editedMerchant != nil {
@@ -498,15 +510,31 @@ actor IngestionCoordinator {
                     event.processingStatus = .ignoredByUser
                 }
             }
+            closeSiblingOpenReviewItems(for: tx, status: .dismissed, resolvedAt: item.resolvedAt ?? Date(), excludingID: item.id)
+            try clearDuplicateReferences(to: tx.id)
         }
         try modelContext.save()
     }
 
     func mergeDuplicate(reviewItemID: UUID) throws {
-        guard let item = try fetchReviewItem(id: reviewItemID),
-              let incomingTx = item.transaction,
-              let targetID = item.candidateDuplicateID,
-              let targetTx = try fetchTransaction(id: targetID) else { return }
+        guard let item = try fetchReviewItem(id: reviewItemID) else { return }
+        let now = Date()
+        guard let incomingTx = item.transaction else {
+            item.status = .dismissed
+            item.resolvedAt = now
+            try modelContext.save()
+            return
+        }
+        guard let targetID = item.candidateDuplicateID,
+              let targetTx = try fetchTransaction(id: targetID),
+              targetTx.verificationState != .discarded,
+              targetTx.verificationState != .mergedArchive else {
+            // Target was already removed or archived; clear the stale link instead of leaving an unresolvable item.
+            item.candidateDuplicateID = nil
+            item.duplicateScore = nil
+            try modelContext.save()
+            return
+        }
 
         // Move all source events from incomingTx into targetTx.
         if let events = incomingTx.sourceEvents {
@@ -530,39 +558,41 @@ actor IngestionCoordinator {
             }
         }
         targetTx.verificationState = .userConfirmed
-        targetTx.updatedAt = Date()
+        targetTx.updatedAt = now
 
         incomingTx.verificationState = .mergedArchive
         incomingTx.isExcludedFromTotals = true
-        incomingTx.updatedAt = Date()
+        incomingTx.updatedAt = now
 
         item.status = .resolved
-        item.resolvedAt = Date()
+        item.resolvedAt = now
+        closeSiblingOpenReviewItems(for: incomingTx, status: .resolved, resolvedAt: now, excludingID: item.id)
+        closeSiblingOpenReviewItems(for: targetTx, status: .resolved, resolvedAt: now, excludingID: item.id)
+        try clearDuplicateReferences(to: incomingTx.id)
         try modelContext.save()
     }
 
     func keepBothDuplicates(reviewItemID: UUID) throws {
         guard let item = try fetchReviewItem(id: reviewItemID) else { return }
+        let now = Date()
         item.status = .resolved
-        item.resolvedAt = Date()
+        item.resolvedAt = now
         if let tx = item.transaction {
             tx.verificationState = .userConfirmed
-            tx.updatedAt = Date()
+            tx.updatedAt = now
+            closeSiblingOpenReviewItems(for: tx, status: .resolved, resolvedAt: now, excludingID: item.id)
         }
         try modelContext.save()
     }
 
     func softRemoveTransaction(id transactionID: UUID) throws {
         guard let tx = try fetchTransaction(id: transactionID) else { return }
+        let now = Date()
         tx.verificationState = .discarded
         tx.isExcludedFromTotals = true
-        tx.updatedAt = Date()
-        if let items = tx.reviewItems {
-            for item in items where item.status == .open {
-                item.status = .dismissed
-                item.resolvedAt = Date()
-            }
-        }
+        tx.updatedAt = now
+        closeSiblingOpenReviewItems(for: tx, status: .dismissed, resolvedAt: now, excludingID: nil)
+        try clearDuplicateReferences(to: tx.id)
         try modelContext.save()
     }
 
@@ -576,8 +606,88 @@ actor IngestionCoordinator {
 
     func permanentlyDeleteTransaction(id transactionID: UUID) throws {
         guard let tx = try fetchTransaction(id: transactionID) else { return }
+        try clearDuplicateReferences(to: tx.id)
         modelContext.delete(tx)
         try modelContext.save()
+    }
+
+    /// Dismisses orphaned, archived, discarded, or duplicate open ReviewItems and clears
+    /// stale `candidateDuplicateID` pointers so Review never shows blank cards.
+    @discardableResult
+    func cleanupOrphanedReviewItems() throws -> Int {
+        let openRaw = ReviewStatus.open.rawValue
+        let openItems = try modelContext.fetch(
+            FetchDescriptor<ReviewItem>(
+                predicate: #Predicate { $0.statusRaw == openRaw },
+                sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+            )
+        )
+        guard !openItems.isEmpty else { return 0 }
+
+        let allTxs = try modelContext.fetch(FetchDescriptor<Transaction>())
+        let liveTxIDs = Set(
+            allTxs
+                .filter { $0.verificationState != .discarded && $0.verificationState != .mergedArchive }
+                .map(\.id)
+        )
+
+        var seenTxIDs = Set<UUID>()
+        var changed = 0
+        let now = Date()
+
+        for item in openItems {
+            guard let tx = item.transaction,
+                  tx.verificationState != .discarded,
+                  tx.verificationState != .mergedArchive else {
+                item.status = .dismissed
+                item.resolvedAt = now
+                changed += 1
+                continue
+            }
+
+            if !seenTxIDs.insert(tx.id).inserted {
+                item.status = .dismissed
+                item.resolvedAt = now
+                changed += 1
+                continue
+            }
+
+            if let targetID = item.candidateDuplicateID, !liveTxIDs.contains(targetID) {
+                item.candidateDuplicateID = nil
+                item.duplicateScore = nil
+                changed += 1
+            }
+        }
+
+        if changed > 0 {
+            try modelContext.save()
+        }
+        return changed
+    }
+
+    private func closeSiblingOpenReviewItems(
+        for tx: Transaction,
+        status: ReviewStatus,
+        resolvedAt: Date,
+        excludingID: UUID?
+    ) {
+        guard let items = tx.reviewItems else { return }
+        for sibling in items where sibling.status == .open && sibling.id != excludingID {
+            sibling.status = status
+            sibling.resolvedAt = resolvedAt
+        }
+    }
+
+    private func clearDuplicateReferences(to deletedOrArchivedID: UUID) throws {
+        let openRaw = ReviewStatus.open.rawValue
+        let descriptor = FetchDescriptor<ReviewItem>(
+            predicate: #Predicate { $0.statusRaw == openRaw && $0.candidateDuplicateID == deletedOrArchivedID }
+        )
+        let referencing = try modelContext.fetch(descriptor)
+        for ref in referencing {
+            ref.candidateDuplicateID = nil
+            ref.duplicateScore = nil
+        }
     }
 
     func undoMerge(transactionID: UUID, eventID: UUID) async throws {
@@ -660,9 +770,11 @@ actor IngestionCoordinator {
             existingLinked.isAISuggested = false
         }
 
+        let senderNorm = MerchantNormalizer.normalizedPattern(for: tx.sourceEvents?.first?.sourceAppOrSender ?? "")
         if saveAlias && !tx.rawMerchant.isEmpty && !trimmedMerchant.isEmpty {
             let pattern = MerchantNormalizer.normalizedPattern(for: tx.rawMerchant)
-            if !pattern.isEmpty {
+            let isSenderFallback = !senderNorm.isEmpty && pattern == senderNorm
+            if !pattern.isEmpty && !isSenderFallback {
                 let aliasDescriptor = FetchDescriptor<MerchantAlias>(
                     predicate: #Predicate { $0.normalizedPattern == pattern }
                 )
@@ -702,9 +814,10 @@ actor IngestionCoordinator {
         }
 
         let checkedIDs = AppPreferences.aiCheckedTransactionIDs()
-        let descriptor = FetchDescriptor<Transaction>(
+        var descriptor = FetchDescriptor<Transaction>(
             sortBy: [SortDescriptor(\Transaction.occurredAt, order: .reverse)]
         )
+        descriptor.fetchLimit = 100
         guard let allTransactions = try? modelContext.fetch(descriptor) else { return 0 }
 
         var processedCount = 0
@@ -730,15 +843,23 @@ actor IngestionCoordinator {
                    rawMerchant: tx.rawMerchant.isEmpty ? tx.cleanMerchant : tx.rawMerchant,
                    amount: tx.amount,
                    currencyCode: tx.currencyCode,
-                   contextSnippet: rawText
+                   contextSnippet: rawText,
+                   sourceApp: primaryEvent?.sourceAppOrSender,
+                   cardHint: tx.cardHint,
+                   rawTitle: primaryEvent?.title,
+                   occurredAt: tx.occurredAt,
+                   availableCategories: (try? fetchAllCategoryNames()) ?? [],
+                   knownExamples: (try? fetchUserAliasExamples()) ?? [],
+                   similarHistory: (try? fetchSimilarHistoryHints(for: tx.rawMerchant, excludingID: tx.id)) ?? []
                ) {
                 tx.cleanMerchant = aiGuess.cleanMerchant
                 if let resolvedCat = try? fetchCategory(named: aiGuess.categoryName) {
                     tx.category = resolvedCat
                 }
                 tx.isCategoryAISuggested = true
+                let senderNorm = MerchantNormalizer.normalizedPattern(for: primaryEvent?.sourceAppOrSender ?? "")
                 let pattern = MerchantNormalizer.normalizedPattern(for: tx.rawMerchant)
-                if !pattern.isEmpty {
+                if !pattern.isEmpty && pattern != senderNorm {
                     let cachedAlias = MerchantAlias(
                         normalizedPattern: pattern,
                         displayName: aiGuess.cleanMerchant,
@@ -760,26 +881,40 @@ actor IngestionCoordinator {
                 }
             }
 
-            if needsConfidenceCheck,
-               let aiCheck = await FoundationModelConfidenceChecker.verify(
-                   cleanedText: rawText,
-                   amount: tx.amount,
-                   currencyCode: tx.currencyCode,
-                   merchant: tx.cleanMerchant,
-                   direction: tx.direction,
-                   isPending: tx.isPending
-               ) {
-                if aiCheck.score < tx.confidenceScore {
-                    tx.confidenceScore = aiCheck.score
-                    if tx.confidenceScore < 0.80 {
-                        tx.verificationState = .needsReview
-                        if (tx.reviewItems ?? []).filter({ $0.status == .open }).isEmpty {
-                            let review = ReviewItem(
-                                reason: .lowConfidence,
-                                detailMessage: "Confidence: \(Int(aiCheck.score * 100))% · \(aiCheck.reason)",
-                                transaction: tx
-                            )
-                            modelContext.insert(review)
+            if needsConfidenceCheck {
+                let stats = (try? fetchMerchantHistoryStats(for: tx.cleanMerchant, excludingID: tx.id, currency: tx.currencyCode))
+                if let aiCheck = await FoundationModelConfidenceChecker.verify(
+                    cleanedText: rawText,
+                    amount: tx.amount,
+                    currencyCode: tx.currencyCode,
+                    merchant: tx.cleanMerchant,
+                    rawMerchant: tx.rawMerchant,
+                    direction: tx.direction,
+                    isPending: tx.isPending,
+                    sourceApp: primaryEvent?.sourceAppOrSender,
+                    cardHint: tx.cardHint,
+                    rawTitle: primaryEvent?.title,
+                    categoryName: tx.category?.name,
+                    seenMerchantBefore: tx.merchantAlias != nil || (stats?.count ?? 0) > 0,
+                    seenCount: stats?.count ?? 0,
+                    typicalAmountHint: stats?.hint
+                ) {
+                    AIDiagnosticLog.record(
+                        "Cross-check (\(Int(aiCheck.score * 100))%): \"\(tx.cleanMerchant)\" — \(aiCheck.reason)",
+                        didUse: true
+                    )
+                    if aiCheck.score < tx.confidenceScore {
+                        tx.confidenceScore = aiCheck.score
+                        if tx.confidenceScore < 0.80 {
+                            tx.verificationState = .needsReview
+                            if (tx.reviewItems ?? []).filter({ $0.status == .open }).isEmpty {
+                                let review = ReviewItem(
+                                    reason: .lowConfidence,
+                                    detailMessage: "Confidence: \(Int(aiCheck.score * 100))% · \(aiCheck.reason)",
+                                    transaction: tx
+                                )
+                                modelContext.insert(review)
+                            }
                         }
                     }
                 }
@@ -806,8 +941,9 @@ actor IngestionCoordinator {
     ) async throws -> IngestionResult {
         let cleanedText = BoilerplateStripper.clean(payload.combinedText)
 
-        // [3] Pre-Filter gate: flag ambiguous / promo / OTP / redacted previews for Review
-        // instead of silently dropping them, since automations are already scoped to chosen apps.
+        // [3] Pre-Filter gate: route clear non-transactions (empty text, OTP/verification codes,
+        // bare 5–8 digit codes, account reminders, promos, no financial signal) straight to
+        // Filtered Out. Keep redacted lock-screen previews in Review so Capture Health can warn.
         var forcedReviewReason: ReviewReason?
         var forcedReviewDetail: String?
         if !forceBypassPreFilter {
@@ -815,21 +951,16 @@ actor IngestionCoordinator {
             case .pass:
                 break
             case .reject(let reason):
-                if reason == "empty_text" {
-                    rawEvent.processingStatus = .filteredOut
-                    rawEvent.filterReason = reason
-                    rawEvent.parserVersion = "prefilter-v1.0"
-                    try modelContext.save()
-                    return IngestionResult(
-                        rawEventID: rawEvent.id,
-                        transactionID: nil,
-                        outcome: .filteredOut,
-                        message: "Filtered out (empty_text)."
-                    )
-                }
+                rawEvent.processingStatus = .filteredOut
                 rawEvent.filterReason = reason
-                forcedReviewReason = .lowConfidence
-                forcedReviewDetail = "Flagged by pre-filter (\(reason.replacingOccurrences(of: "_", with: " ")))."
+                rawEvent.parserVersion = "prefilter-v1.1"
+                try modelContext.save()
+                return IngestionResult(
+                    rawEventID: rawEvent.id,
+                    transactionID: nil,
+                    outcome: .filteredOut,
+                    message: "Filtered out (\(reason))."
+                )
             case .redactedPreview(let reason):
                 rawEvent.filterReason = reason
                 forcedReviewReason = .lowConfidence
@@ -842,15 +973,30 @@ actor IngestionCoordinator {
         rawEvent.parserVersion = candidate.parserVersion
 
         if candidate.direction == .nonTransaction {
+            if !forceBypassPreFilter {
+                rawEvent.processingStatus = .filteredOut
+                rawEvent.filterReason = rawEvent.filterReason ?? "non_transaction"
+                try modelContext.save()
+                return IngestionResult(
+                    rawEventID: rawEvent.id,
+                    transactionID: nil,
+                    outcome: .filteredOut,
+                    message: "Filtered out (non_transaction)."
+                )
+            }
             rawEvent.filterReason = rawEvent.filterReason ?? "non_transaction"
             forcedReviewReason = forcedReviewReason ?? .lowConfidence
             forcedReviewDetail = forcedReviewDetail ?? candidate.reasoning
         }
 
         // [5] Merchant normalization & local alias lookup.
+        // Never match a MerchantAlias against a bank/app sender fallback so one bad rule
+        // can never hijack unrelated notifications whose regex missed the merchant.
         let rawMerchant = candidate.rawMerchant?.trimmingCharacters(in: .whitespacesAndNewlines) ?? payload.sourceAppOrSender
         let pattern = MerchantNormalizer.normalizedPattern(for: rawMerchant)
-        let matchedAlias = try fetchAlias(pattern: pattern)
+        let senderNorm = MerchantNormalizer.normalizedPattern(for: payload.sourceAppOrSender)
+        let isSenderFallback = candidate.rawMerchant == nil || pattern.isEmpty || (!senderNorm.isEmpty && pattern == senderNorm)
+        let matchedAlias: MerchantAlias? = isSenderFallback ? nil : (try fetchAlias(pattern: pattern))
 
         var cleanMerchant: String
         var resolvedCategory: Category?
@@ -881,14 +1027,21 @@ actor IngestionCoordinator {
                     rawMerchant: rawMerchant,
                     amount: candidate.amount,
                     currencyCode: candidate.currencyCode ?? defaultCurrency,
-                    contextSnippet: cleanedText
+                    contextSnippet: cleanedText,
+                    sourceApp: payload.sourceAppOrSender,
+                    cardHint: candidate.cardHint,
+                    rawTitle: payload.title,
+                    occurredAt: payload.receivedAt,
+                    availableCategories: (try? fetchAllCategoryNames()) ?? [],
+                    knownExamples: (try? fetchUserAliasExamples()) ?? [],
+                    similarHistory: (try? fetchSimilarHistoryHints(for: rawMerchant, excludingID: nil)) ?? []
                 ) {
                     cleanMerchant = aiGuess.cleanMerchant
                     resolvedCategory = try fetchCategory(named: aiGuess.categoryName)
                     isCategoryAISuggested = true
 
                     // Cache non-user AI alias so repeat visits don't re-invoke the model.
-                    if !pattern.isEmpty {
+                    if !pattern.isEmpty && !isSenderFallback {
                         let cachedAlias = MerchantAlias(
                             normalizedPattern: pattern,
                             displayName: aiGuess.cleanMerchant,
@@ -998,20 +1151,34 @@ actor IngestionCoordinator {
         if allowOnDeviceAI,
            AppPreferences.isAIFeaturesEnabled,
            !isStructuredWallet,
-           candidate.amount != nil,
-           let aiCheck = await FoundationModelConfidenceChecker.verify(
-               cleanedText: cleanedText,
-               amount: amount,
-               currencyCode: currency,
-               merchant: cleanMerchant,
-               direction: candidate.direction,
-               isPending: candidate.isPending
-           ) {
-            if aiCheck.score < finalConfidence {
-                finalConfidence = aiCheck.score
-                if finalConfidence < 0.80 && reviewReason == nil {
-                    reviewReason = .lowConfidence
-                    detailMessage = "Confidence: \(Int(aiCheck.score * 100))% · \(aiCheck.reason)"
+           candidate.amount != nil {
+            let stats = (try? fetchMerchantHistoryStats(for: cleanMerchant, excludingID: nil, currency: currency))
+            if let aiCheck = await FoundationModelConfidenceChecker.verify(
+                cleanedText: cleanedText,
+                amount: amount,
+                currencyCode: currency,
+                merchant: cleanMerchant,
+                rawMerchant: rawMerchant,
+                direction: candidate.direction,
+                isPending: candidate.isPending,
+                sourceApp: payload.sourceAppOrSender,
+                cardHint: candidate.cardHint ?? payload.structuredCardName,
+                rawTitle: payload.title,
+                categoryName: resolvedCategory?.name,
+                seenMerchantBefore: resolvedAlias != nil || (stats?.count ?? 0) > 0,
+                seenCount: stats?.count ?? 0,
+                typicalAmountHint: stats?.hint
+            ) {
+                AIDiagnosticLog.record(
+                    "Cross-check (\(Int(aiCheck.score * 100))%): \"\(cleanMerchant)\" — \(aiCheck.reason)",
+                    didUse: true
+                )
+                if aiCheck.score < finalConfidence {
+                    finalConfidence = aiCheck.score
+                    if finalConfidence < 0.80 && reviewReason == nil {
+                        reviewReason = .lowConfidence
+                        detailMessage = "Confidence: \(Int(aiCheck.score * 100))% · \(aiCheck.reason)"
+                    }
                 }
             }
         }
@@ -1053,7 +1220,7 @@ actor IngestionCoordinator {
         rawEvent.linkedTransaction = transaction
         rawEvent.processingStatus = isAutoVerified ? .parsed : .needsReview
 
-        if !isAutoVerified {
+        if !isAutoVerified && (transaction.reviewItems ?? []).filter({ $0.status == .open }).isEmpty {
             let reviewItem = ReviewItem(
                 reason: reviewReason ?? .lowConfidence,
                 detailMessage: detailMessage,
@@ -1132,6 +1299,9 @@ actor IngestionCoordinator {
     }
 
     private func findOrCreateCardAccount(last4: String?, walletPassName: String?, fallbackIssuer: String) throws -> CardAccount? {
+        guard AppPreferences.isCardTrackingEnabled else {
+            return nil
+        }
         if last4 == nil && (walletPassName?.isEmpty ?? true) {
             return nil
         }
@@ -1177,6 +1347,80 @@ actor IngestionCoordinator {
             predicate: #Predicate { $0.normalizedPattern == pattern }
         )
         return try modelContext.fetch(descriptor).first
+    }
+
+    private func fetchAllCategoryNames() throws -> [String] {
+        let cats = try modelContext.fetch(FetchDescriptor<Category>(sortBy: [SortDescriptor(\.sortOrder)]))
+        return cats.map(\.name)
+    }
+
+    private func fetchSimilarHistoryHints(for rawMerchant: String, excludingID: UUID?) throws -> [String] {
+        let tokens = rawMerchant
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 4 }
+        guard !tokens.isEmpty else { return [] }
+
+        var desc = FetchDescriptor<Transaction>(sortBy: [SortDescriptor(\.occurredAt, order: .reverse)])
+        desc.fetchLimit = 80
+        let recent = try modelContext.fetch(desc)
+        var hints: [String] = []
+
+        for tx in recent {
+            if let excludingID, tx.id == excludingID { continue }
+            guard let cat = tx.category?.name, cat != "Other" else { continue }
+            let hay = "\(tx.cleanMerchant) \(tx.rawMerchant)".lowercased()
+            if tokens.contains(where: { hay.contains($0) }) {
+                hints.append("\(tx.cleanMerchant) (\(tx.currencyCode) \(tx.amount)) → \(cat)")
+                if hints.count >= 5 { break }
+            }
+        }
+        return hints
+    }
+
+    private func fetchMerchantHistoryStats(
+        for merchant: String,
+        excludingID: UUID?,
+        currency: String
+    ) throws -> (count: Int, hint: String?) {
+        let target = merchant.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard target.count >= 2 else { return (0, nil) }
+
+        var desc = FetchDescriptor<Transaction>(sortBy: [SortDescriptor(\.occurredAt, order: .reverse)])
+        desc.fetchLimit = 120
+        let recent = try modelContext.fetch(desc)
+        var matchingAmounts: [Decimal] = []
+
+        for tx in recent {
+            if let excludingID, tx.id == excludingID { continue }
+            guard tx.verificationState != .mergedArchive && tx.verificationState != .discarded else { continue }
+            if tx.cleanMerchant.lowercased() == target && tx.amount > 0 {
+                if let normalized = tx.amountInCurrency(currency) {
+                    matchingAmounts.append(normalized)
+                }
+            }
+        }
+
+        guard !matchingAmounts.isEmpty else { return (0, nil) }
+        let minAmt = matchingAmounts.min() ?? .zero
+        let maxAmt = matchingAmounts.max() ?? .zero
+        let minText = BudgetCalculations.compactCurrency(minAmt, code: currency)
+        let maxText = BudgetCalculations.compactCurrency(maxAmt, code: currency)
+        let hint = minAmt == maxAmt ? "typically \(minText)" : "typically \(minText)–\(maxText)"
+        return (matchingAmounts.count, hint)
+    }
+
+    private func fetchUserAliasExamples() throws -> [String] {
+        var desc = FetchDescriptor<MerchantAlias>(
+            predicate: #Predicate { $0.createdByUser == true },
+            sortBy: [SortDescriptor(\.lastUsedAt, order: .reverse)]
+        )
+        desc.fetchLimit = 12
+        let aliases = try modelContext.fetch(desc)
+        return aliases.compactMap { alias in
+            guard let cat = alias.defaultCategory?.name, !alias.displayName.isEmpty else { return nil }
+            return "\(alias.displayName) → \(cat)"
+        }
     }
 
     private func fetchCategory(named name: String?) throws -> Category? {
