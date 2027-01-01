@@ -1,6 +1,9 @@
 import Foundation
 import SwiftData
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Insights tab combining the shared timeframe picker (`Weekly · Monthly · Quarterly · Yearly`,
 /// defaulting to last used or `Monthly`), hero summary (with Quick Insight recap),
@@ -25,6 +28,18 @@ struct InsightsView: View {
     @State private var refreshNonce: Int = 0
     @State private var showingBudgetSettings: Bool = false
     @State private var isAIAvailable: Bool = AIModelRuntime.cachedIsAvailable
+    @State private var scrollViewportWidth: CGFloat = InsightsView.initialWindowWidth()
+
+    private static func initialWindowWidth() -> CGFloat {
+        #if canImport(UIKit)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+            ?? scenes.flatMap(\.windows).first
+        return window?.bounds.width ?? 0
+        #else
+        return 0
+        #endif
+    }
 
     private let isPushedSnapshot: Bool
 
@@ -201,13 +216,16 @@ struct InsightsView: View {
 
     private var mainScrollContent: some View {
         ScrollView {
-            if isLoading && !hasLoadedOnce {
-                InsightsSkeletonContent()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(AppMetrics.screenMargin)
-                    .transition(.opacity)
-            } else {
-                VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 18) {
+                if isLoading && !hasLoadedOnce {
+                    InsightsSkeletonContent()
+                        .frame(
+                            width: scrollViewportWidth > 200 ? max(0, scrollViewportWidth - AppMetrics.screenMargin * 2) : nil,
+                            alignment: .leading
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.opacity)
+                } else {
                 InsightsHeroCard(
                     summary: cached.summary,
                     monthLabel: activePeriod.label,
@@ -337,13 +355,19 @@ struct InsightsView: View {
                         homeCurrency: homeCurrency
                     )
                 }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AppMetrics.screenMargin)
-            .transition(.opacity)
+            .animation(.easeOut(duration: 0.2), value: isLoading)
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if newWidth > 200 && abs(newWidth - scrollViewportWidth) > 0.5 {
+                scrollViewportWidth = newWidth
             }
         }
-        .animation(.easeOut(duration: 0.22), value: hasLoadedOnce)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppColor.canvas)
     }

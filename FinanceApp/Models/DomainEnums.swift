@@ -223,4 +223,19 @@ nonisolated enum RecurrenceFrequency: String, Codable, CaseIterable, Sendable {
             return calendar.date(byAdding: .year, value: 1, to: date) ?? date.addingTimeInterval(86400 * 365)
         }
     }
+
+    func previousDate(before date: Date, calendar: Calendar = .current) -> Date {
+        switch self {
+        case .weekly:
+            return calendar.date(byAdding: .day, value: -7, to: date) ?? date.addingTimeInterval(-86400 * 7)
+        case .biweekly:
+            return calendar.date(byAdding: .day, value: -14, to: date) ?? date.addingTimeInterval(-86400 * 14)
+        case .monthly:
+            return calendar.date(byAdding: .month, value: -1, to: date) ?? date.addingTimeInterval(-86400 * 30)
+        case .quarterly:
+            return calendar.date(byAdding: .month, value: -3, to: date) ?? date.addingTimeInterval(-86400 * 90)
+        case .yearly:
+            return calendar.date(byAdding: .year, value: -1, to: date) ?? date.addingTimeInterval(-86400 * 365)
+        }
+    }
 }

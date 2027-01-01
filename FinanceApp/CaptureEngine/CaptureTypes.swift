@@ -115,6 +115,14 @@ nonisolated enum AppPreferences {
     static let cardTrackingEnabledKey = "app.preferences.cardTrackingEnabled"
     static let customTagsKey = "app.preferences.customTags"
 
+    // Full Calendar Color & Threshold Settings
+    static let calendarLowThresholdPercentKey = "app.preferences.calendar.lowThresholdPercent"
+    static let calendarHighThresholdPercentKey = "app.preferences.calendar.highThresholdPercent"
+    static let calendarLowColorKey = "app.preferences.calendar.lowColor"
+    static let calendarMidColorKey = "app.preferences.calendar.midColor"
+    static let calendarHighColorKey = "app.preferences.calendar.highColor"
+    static let calendarTodayColorKey = "app.preferences.calendar.todayColor"
+
     // Local Alerts & Reminders
     static let alertsEnabledKey = "app.preferences.alerts.enabled"
     static let alertBudgetThresholdEnabledKey = "app.preferences.alerts.budgetThresholdEnabled"

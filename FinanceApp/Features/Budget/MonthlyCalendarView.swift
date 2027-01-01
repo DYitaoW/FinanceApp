@@ -13,14 +13,66 @@ struct MonthlyCalendarView: View {
     @AppStorage(AppPreferences.paydayEnabledKey) private var paydayEnabled: Bool = false
     @AppStorage(AppPreferences.paydayFrequencyKey) private var paydayFrequencyRaw: String = PaydayFrequency.biweekly.rawValue
     @AppStorage(AppPreferences.paydayAnchorDateKey) private var paydayAnchorTimestamp: Double = Date().timeIntervalSince1970
+    @AppStorage(AppPreferences.calendarLowThresholdPercentKey) private var lowThresholdPercent: Int = 50
+    @AppStorage(AppPreferences.calendarHighThresholdPercentKey) private var highThresholdPercent: Int = 115
+    @AppStorage(AppPreferences.calendarLowColorKey) private var lowColorRaw: String = CalendarColorOption.sage.rawValue
+    @AppStorage(AppPreferences.calendarMidColorKey) private var midColorRaw: String = CalendarColorOption.yellow.rawValue
+    @AppStorage(AppPreferences.calendarHighColorKey) private var highColorRaw: String = CalendarColorOption.red.rawValue
+    @AppStorage(AppPreferences.calendarTodayColorKey) private var todayColorRaw: String = CalendarColorOption.blue.rawValue
 
     @State private var allTransactions: [Transaction] = []
+    @State private var priorMonthDailyMean: Decimal? = nil
+    @State private var overallBudgetMonthly: Decimal = .zero
     @State private var recurringExpenses: [RecurringExpense] = []
     @State private var isLoading: Bool = true
 
     @State private var monthOffset: Int = 0
     @State private var selectedDay: Date = Calendar.current.startOfDay(for: Date())
     @State private var showingAddExpense: Bool = false
+    @State private var showingCalendarSettings: Bool = false
+
+    private var lowZoneColor: Color { CalendarColorOption.resolve(lowColorRaw, fallback: .sage).color }
+    private var midZoneColor: Color { CalendarColorOption.resolve(midColorRaw, fallback: .yellow).color }
+    private var highZoneColor: Color { CalendarColorOption.resolve(highColorRaw, fallback: .red).color }
+    private var todayAccentColor: Color { CalendarColorOption.resolve(todayColorRaw, fallback: .blue).color }
+
+    private enum DaySpendTier {
+        case low
+        case moderate
+        case high
+    }
+
+    private func tierColor(_ tier: DaySpendTier) -> Color {
+        switch tier {
+        case .low: lowZoneColor
+        case .moderate: midZoneColor
+        case .high: highZoneColor
+        }
+    }
+
+    private func tierTint(_ tier: DaySpendTier) -> Color {
+        switch tier {
+        case .low: lowZoneColor.opacity(0.16)
+        case .moderate: midZoneColor.opacity(0.22)
+        case .high: highZoneColor.opacity(0.18)
+        }
+    }
+
+    private func tierBorder(_ tier: DaySpendTier) -> Color {
+        switch tier {
+        case .low: lowZoneColor.opacity(0.42)
+        case .moderate: midZoneColor.opacity(0.55)
+        case .high: highZoneColor.opacity(0.52)
+        }
+    }
+
+    private func tierLabel(_ tier: DaySpendTier) -> String {
+        switch tier {
+        case .low: "< \(lowThresholdPercent)% avg"
+        case .moderate: "\(lowThresholdPercent)–\(highThresholdPercent)% avg"
+        case .high: "> \(highThresholdPercent)% avg"
+        }
+    }
 
     private let weekdayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
@@ -37,6 +89,34 @@ struct MonthlyCalendarView: View {
 
     private var activePeriod: BudgetCalculations.BudgetPeriod {
         BudgetCalculations.currentCalendarPeriod(monthOffset: monthOffset)
+    }
+
+    private var priorPeriod: BudgetCalculations.BudgetPeriod {
+        BudgetCalculations.currentCalendarPeriod(monthOffset: monthOffset - 1)
+    }
+
+    /// Daily spending baseline for the displayed month:
+    /// prefers the previous month's average spend/day; falls back to monthly budget ÷ days in month.
+    private var dailyBaseline: (amount: Decimal, sourceLabel: String)? {
+        if let priorMean = priorMonthDailyMean, priorMean > 0 {
+            let shortPrev = priorPeriod.start.formatted(.dateTime.month(.abbreviated))
+            return (priorMean, "\(shortPrev) avg")
+        }
+        if overallBudgetMonthly > 0 {
+            let days = max(1, mondayCalendar.range(of: .day, in: .month, for: activePeriod.start)?.count ?? 30)
+            return (overallBudgetMonthly / Decimal(days), "budget avg")
+        }
+        return nil
+    }
+
+    private func spendTier(for spend: Decimal) -> DaySpendTier? {
+        guard let baseline = dailyBaseline, baseline.amount > 0 else { return nil }
+        let ratio = NSDecimalNumber(decimal: spend / baseline.amount).doubleValue
+        let low = Double(lowThresholdPercent) / 100.0
+        let high = Double(highThresholdPercent) / 100.0
+        if ratio < low { return .low }
+        if ratio <= high { return .moderate }
+        return .high
     }
 
     private var isPaydayActive: Bool {
@@ -84,21 +164,55 @@ struct MonthlyCalendarView: View {
         return map
     }
 
-    private var maxMonthDaySpend: Decimal {
-        spendByDay.values.max() ?? .zero
-    }
-
     private var monthTotalSpend: Decimal {
         spendByDay.values.reduce(Decimal.zero, +)
     }
 
+    /// Projects every active recurring bill forward AND backward across the displayed month
+    /// so past days and previous months show their bill due markers as well.
     private var billsByDay: [Int: [RecurringExpense]] {
         let cal = mondayCalendar
         var map: [Int: [RecurringExpense]] = [:]
+        let periodStart = activePeriod.start
+        let periodEnd = activePeriod.end
+        let freqLimit = 120
+
         for exp in recurringExpenses where exp.isActive {
-            if exp.nextDueDate >= activePeriod.start && exp.nextDueDate < activePeriod.end {
-                let d = cal.component(.day, from: exp.nextDueDate)
-                map[d, default: []].append(exp)
+            let freq = exp.frequency
+            var occurrences: [Date] = []
+
+            // Walk forward from nextDueDate while before periodEnd
+            var cursor = exp.nextDueDate
+            var steps = 0
+            while cursor < periodEnd && steps < freqLimit {
+                if cursor >= periodStart {
+                    occurrences.append(cursor)
+                }
+                let next = freq.nextDate(after: cursor, calendar: cal)
+                if next <= cursor { break }
+                cursor = next
+                steps += 1
+            }
+
+            // Walk backward from previous occurrence of nextDueDate down to periodStart
+            var back = freq.previousDate(before: exp.nextDueDate, calendar: cal)
+            steps = 0
+            while back >= periodStart && steps < freqLimit {
+                if back < periodEnd {
+                    occurrences.append(back)
+                }
+                let prev = freq.previousDate(before: back, calendar: cal)
+                if prev >= back { break }
+                back = prev
+                steps += 1
+            }
+
+            var seenDays = Set<Int>()
+            for date in occurrences {
+                let d = cal.component(.day, from: date)
+                if seenDays.insert(d).inserted {
+                    map[d, default: []].append(exp)
+                }
             }
         }
         return map
@@ -162,7 +276,7 @@ struct MonthlyCalendarView: View {
                     SkeletonCard(chartHeight: nil, rows: 3)
                 } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
+                    HStack(alignment: .firstTextBaseline) {
                         Text("\(BudgetCalculations.compactCurrency(monthTotalSpend, code: homeCurrency)) spent")
                             .font(.subheadline.weight(.semibold))
                             .monospacedDigit()
@@ -170,11 +284,11 @@ struct MonthlyCalendarView: View {
 
                         Spacer()
 
-                        HStack(spacing: 10) {
-                            legendDot(color: AppColor.budgetOrange, label: "Bill")
-                            if isPaydayActive {
-                                legendDot(color: AppColor.sage, label: "Payday")
-                            }
+                        if let baseline = dailyBaseline {
+                            Text("vs \(baseline.sourceLabel) \(BudgetCalculations.compactCurrency(baseline.amount, code: homeCurrency))/day")
+                                .font(.caption2.weight(.medium))
+                                .monospacedDigit()
+                                .foregroundStyle(AppColor.inkSecondary)
                         }
                     }
                     .padding(.horizontal, 4)
@@ -217,6 +331,18 @@ struct MonthlyCalendarView: View {
         .background(AppColor.canvas)
         .navigationTitle("Calendar")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showingCalendarSettings = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(AppColor.inkPrimary)
+                }
+                .accessibilityLabel("Calendar color and threshold settings")
+            }
+        }
         .task(id: monthOffset) {
             await loadMonth()
         }
@@ -224,6 +350,9 @@ struct MonthlyCalendarView: View {
             Task { await loadMonth() }
         }) {
             AddExpenseSheet(defaultDate: selectedDay, homeCurrency: homeCurrency)
+        }
+        .sheet(isPresented: $showingCalendarSettings) {
+            CalendarSettingsSheet()
         }
     }
 
@@ -233,17 +362,31 @@ struct MonthlyCalendarView: View {
         guard !Task.isCancelled else { return }
 
         let period = activePeriod
-        let start = period.start
-        let end = period.end
+        let prev = priorPeriod
+        let fetchStart = prev.start
+        let fetchEnd = period.end
+        let currency = homeCurrency
         let txDesc = FetchDescriptor<Transaction>(
-            predicate: #Predicate { $0.occurredAt >= start && $0.occurredAt < end },
+            predicate: #Predicate { $0.occurredAt >= fetchStart && $0.occurredAt < fetchEnd },
             sortBy: [SortDescriptor(\.occurredAt, order: .reverse)]
         )
         let fetchedTx = (try? modelContext.fetch(txDesc)) ?? []
         let fetchedBills = (try? modelContext.fetch(FetchDescriptor<RecurringExpense>(sortBy: [SortDescriptor(\.nextDueDate)]))) ?? []
+        let fetchedBudgets = (try? modelContext.fetch(FetchDescriptor<BudgetRule>())) ?? []
         guard !Task.isCancelled else { return }
 
-        allTransactions = fetchedTx
+        let activeTx = fetchedTx.filter { $0.occurredAt >= period.start && $0.occurredAt < period.end }
+        let priorTotal = fetchedTx.reduce(Decimal.zero) { partial, tx in
+            guard tx.isCountedInSpending,
+                  tx.occurredAt >= prev.start && tx.occurredAt < prev.end,
+                  let amt = tx.signedSpendingAmount(in: currency) else { return partial }
+            return partial + amt
+        }
+        let priorDays = max(1, mondayCalendar.range(of: .day, in: .month, for: prev.start)?.count ?? 30)
+        priorMonthDailyMean = priorTotal > 0 ? (priorTotal / Decimal(priorDays)) : nil
+        overallBudgetMonthly = fetchedBudgets.first(where: \.isOverallCap)?.monthlyLimit ?? .zero
+
+        allTransactions = activeTx
         recurringExpenses = fetchedBills
         isLoading = false
     }
@@ -259,46 +402,52 @@ struct MonthlyCalendarView: View {
         }
     }
 
-    private func legendDot(color: Color, label: String) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(AppColor.inkTertiary)
-        }
-    }
-
     private func calendarDayCell(_ day: Date) -> some View {
         let cal = mondayCalendar
+        let dayStart = cal.startOfDay(for: day)
         let dayNum = cal.component(.day, from: day)
-        let isToday = cal.isDate(day, inSameDayAs: todayStart)
-        let isSelected = cal.isDate(day, inSameDayAs: selectedDay)
-        let spend = spendByDay[cal.startOfDay(for: day)] ?? .zero
+        let isToday = cal.isDate(dayStart, inSameDayAs: todayStart)
+        let isSelected = cal.isDate(dayStart, inSameDayAs: selectedDay)
+        let isFuture = dayStart > todayStart
+        let spend = spendByDay[dayStart] ?? .zero
         let hasBill = !(billsByDay[dayNum]?.isEmpty ?? true)
         let isPayday = paydayDays.contains(dayNum)
-
-        let intensity: Double = {
-            guard spend > 0, maxMonthDaySpend > 0 else { return 0 }
-            return min(1.0, max(0.18, NSDecimalNumber(decimal: spend / maxMonthDaySpend).doubleValue))
-        }()
+        let tier: DaySpendTier? = isFuture ? nil : spendTier(for: spend)
 
         let fillColor: Color = {
             if isSelected {
-                return isToday ? AppColor.todaySpend.opacity(0.18) : AppColor.sageTint
+                return todayAccentColor.opacity(0.22)
             }
             if isToday {
-                return AppColor.todaySpend.opacity(0.10)
+                return todayAccentColor.opacity(0.14)
             }
-            if intensity > 0 {
-                return AppColor.terracotta.opacity(0.08 + intensity * 0.16)
+            if isFuture {
+                return AppColor.inset.opacity(0.30)
+            }
+            if let tier {
+                return tierTint(tier)
             }
             return AppColor.inset.opacity(0.45)
         }()
 
         let borderColor: Color = {
-            if isSelected { return isToday ? AppColor.todaySpend : AppColor.sage }
-            if isToday { return AppColor.todaySpend.opacity(0.45) }
+            if isSelected { return todayAccentColor }
+            if isToday { return todayAccentColor.opacity(0.75) }
+            if isFuture { return AppColor.hairline.opacity(0.35) }
+            if let tier { return tierBorder(tier) }
             return AppColor.hairline.opacity(0.6)
+        }()
+
+        let numberColor: Color = {
+            if isSelected || isToday { return todayAccentColor }
+            if isFuture { return AppColor.inkTertiary.opacity(0.65) }
+            return AppColor.inkPrimary
+        }()
+
+        let amountColor: Color = {
+            if isSelected || isToday { return AppColor.inkPrimary }
+            if isFuture { return AppColor.inkTertiary.opacity(0.7) }
+            return AppColor.inkPrimary
         }()
 
         return Button {
@@ -311,17 +460,21 @@ struct MonthlyCalendarView: View {
                     Text("\(dayNum)")
                         .font(.caption.weight(isToday || isSelected ? .bold : .medium))
                         .monospacedDigit()
-                        .foregroundStyle(isToday ? AppColor.todaySpend : AppColor.inkPrimary)
+                        .foregroundStyle(numberColor)
 
                     if isPayday {
                         Circle()
                             .fill(AppColor.sage)
-                            .frame(width: 4.5, height: 4.5)
+                            .overlay(Circle().stroke(AppColor.surface, lineWidth: 0.75))
+                            .frame(width: 5, height: 5)
+                            .opacity(isFuture ? 0.65 : 1)
                     }
                     if hasBill {
                         Circle()
                             .fill(AppColor.budgetOrange)
-                            .frame(width: 4.5, height: 4.5)
+                            .overlay(Circle().stroke(AppColor.surface, lineWidth: 0.75))
+                            .frame(width: 5, height: 5)
+                            .opacity(isFuture ? 0.65 : 1)
                     }
                 }
 
@@ -331,7 +484,7 @@ struct MonthlyCalendarView: View {
                     Text(shortAmount(spend))
                         .font(.system(size: 9, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(AppColor.inkPrimary)
+                        .foregroundStyle(amountColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 } else {
@@ -346,7 +499,7 @@ struct MonthlyCalendarView: View {
             .background(fillColor, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(borderColor, lineWidth: isSelected ? 1.25 : 0.6)
+                    .stroke(borderColor, lineWidth: isSelected ? 1.5 : (isToday ? 1.2 : 0.7))
             )
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
@@ -354,7 +507,10 @@ struct MonthlyCalendarView: View {
     }
 
     private var selectedDaySection: some View {
-        let isToday = mondayCalendar.isDate(selectedDay, inSameDayAs: todayStart)
+        let dayStart = mondayCalendar.startOfDay(for: selectedDay)
+        let isToday = mondayCalendar.isDate(dayStart, inSameDayAs: todayStart)
+        let isFuture = dayStart > todayStart
+        let selectedTier = isFuture ? nil : spendTier(for: selectedDayTotal)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -363,12 +519,23 @@ struct MonthlyCalendarView: View {
                          : selectedDay.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()).uppercased())
                         .font(.appSectionHeader)
                         .tracking(0.8)
-                        .foregroundStyle(isToday ? AppColor.todaySpend : AppColor.inkTertiary)
+                        .foregroundStyle(todayAccentColor)
 
-                    Text("\(BudgetCalculations.compactCurrency(max(.zero, selectedDayTotal), code: homeCurrency)) spent")
-                        .font(.appCardAmount)
-                        .monospacedDigit()
-                        .foregroundStyle(AppColor.inkPrimary)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(BudgetCalculations.compactCurrency(max(.zero, selectedDayTotal), code: homeCurrency)) spent")
+                            .font(.appCardAmount)
+                            .monospacedDigit()
+                            .foregroundStyle(AppColor.inkPrimary)
+
+                        if let selectedTier {
+                            Text(tierLabel(selectedTier))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(tierColor(selectedTier))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(tierTint(selectedTier), in: Capsule())
+                        }
+                    }
                 }
 
                 Spacer()
