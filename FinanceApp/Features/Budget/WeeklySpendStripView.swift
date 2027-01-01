@@ -6,7 +6,9 @@ import SwiftUI
 struct WeeklySpendStripView: View {
     let transactions: [Transaction]
     let homeCurrency: String
+    var recurringExpenses: [RecurringExpense] = []
     var referenceDate: Date = Date()
+    var showFullCalendarLink: Bool = true
     var onOpenDay: ((Date) -> Void)? = nil
 
     @State private var weekOffset: Int = 0
@@ -175,6 +177,33 @@ struct WeeklySpendStripView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
+
+            if showFullCalendarLink {
+                Divider()
+                    .overlay(AppColor.hairline)
+
+                NavigationLink {
+                    MonthlyCalendarView()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppColor.sage)
+                        Text("Expand full calendar")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppColor.inkPrimary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppColor.inkTertiary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .navigationLinkIndicatorVisibility(.hidden)
+                .buttonStyle(.plain)
+            }
         }
         .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
         .overlay(
@@ -227,10 +256,18 @@ struct WeeklySpendStripView: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(isToday ? AppColor.todaySpend : (isFuture ? AppColor.inkTertiary.opacity(0.65) : AppColor.inkTertiary))
 
-                Text("\(cal.component(.day, from: day))")
-                    .font(.footnote.weight(isToday || isSelected ? .semibold : .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(isToday ? AppColor.todaySpend : (isFuture ? AppColor.inkTertiary : AppColor.inkPrimary))
+                HStack(spacing: 3) {
+                    Text("\(cal.component(.day, from: day))")
+                        .font(.footnote.weight(isToday || isSelected ? .semibold : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(isToday ? AppColor.todaySpend : (isFuture ? AppColor.inkTertiary : AppColor.inkPrimary))
+
+                    if hasBillDue(on: day) {
+                        Circle()
+                            .fill(AppColor.budgetOrange)
+                            .frame(width: 4.5, height: 4.5)
+                    }
+                }
 
                 ZStack(alignment: .bottom) {
                     Color.clear
@@ -259,14 +296,20 @@ struct WeeklySpendStripView: View {
                         .fill(isToday ? AppColor.todaySpend.opacity(0.12) : AppColor.sageTint)
                 } else if isToday {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(AppColor.inset.opacity(0.75))
+                        .fill(AppColor.inset.opacity(0.85))
+                } else {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(AppColor.inset.opacity(0.35))
                 }
             }
             .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(isToday ? AppColor.todaySpend.opacity(0.45) : AppColor.sage.opacity(0.4), lineWidth: 1)
-                }
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(
+                        isSelected
+                            ? (isToday ? AppColor.todaySpend.opacity(0.55) : AppColor.sage.opacity(0.5))
+                            : (isToday ? AppColor.todaySpend.opacity(0.35) : AppColor.hairline.opacity(0.7)),
+                        lineWidth: isSelected ? 1 : 0.6
+                    )
             }
             .contentShape(Rectangle())
         }
@@ -319,6 +362,11 @@ struct WeeklySpendStripView: View {
         let total: Decimal
         let count: Int
         let topMerchant: String?
+    }
+
+    private func hasBillDue(on day: Date) -> Bool {
+        let cal = mondayCalendar
+        return recurringExpenses.contains { $0.isActive && cal.isDate($0.nextDueDate, inSameDayAs: day) }
     }
 
     private func dayStats(for day: Date) -> DayStats {

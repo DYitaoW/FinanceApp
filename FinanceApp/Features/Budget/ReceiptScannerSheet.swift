@@ -35,6 +35,9 @@ struct ReceiptScannerSheet: View {
     @State private var note: String = ""
     @State private var rawOCRText: String = ""
     @State private var showRawText: Bool = false
+    @State private var prefilledSplits: [TransactionSplit] = []
+    @State private var isSuggestingSplits: Bool = false
+    @State private var splitStatusText: String?
 
     private var parsedAmount: Decimal? {
         DecimalParser.parseExactDecimal(amountText)
@@ -322,6 +325,67 @@ struct ReceiptScannerSheet: View {
                     .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
             )
 
+            // Optional split prefill from scanned receipt line items
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("SPLIT BY LINE ITEMS")
+                        .font(.appSectionHeader)
+                        .tracking(0.8)
+                        .foregroundStyle(AppColor.inkTertiary)
+                    Spacer()
+                    if isSuggestingSplits {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button {
+                            Task { await suggestSplitsFromOCR() }
+                        } label: {
+                            Label(prefilledSplits.isEmpty ? "Prefill split" : "Refresh", systemImage: "square.split.2x1")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppColor.sage)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled((parsedAmount ?? .zero) <= 0 || rawOCRText.isEmpty)
+                    }
+                }
+
+                if !prefilledSplits.isEmpty {
+                    ForEach(prefilledSplits) { split in
+                        HStack {
+                            Text(split.categoryName)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(AppColor.inkPrimary)
+                            Spacer()
+                            Text(formatCurrency(split.amount, code: currencyCode))
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(AppColor.inkSecondary)
+                        }
+                    }
+
+                    Button("Clear split") {
+                        prefilledSplits = []
+                        splitStatusText = nil
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(AppColor.inkTertiary)
+                    .buttonStyle(.plain)
+                } else if let splitStatusText {
+                    Text(splitStatusText)
+                        .font(.caption2)
+                        .foregroundStyle(AppColor.inkSecondary)
+                } else {
+                    Text("Optional: detect category subtotals from items on this receipt.")
+                        .font(.caption2)
+                        .foregroundStyle(AppColor.inkTertiary)
+                }
+            }
+            .padding(12)
+            .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                    .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+            )
+
             DisclosureGroup("Raw OCR text", isExpanded: $showRawText) {
                 Text(rawOCRText)
                     .font(.system(.caption2, design: .monospaced))
@@ -436,6 +500,8 @@ struct ReceiptScannerSheet: View {
         scanError = nil
         rawOCRText = ""
         showRawText = false
+        prefilledSplits = []
+        splitStatusText = nil
         merchant = ""
         amountText = ""
         note = ""
@@ -459,12 +525,35 @@ struct ReceiptScannerSheet: View {
             verificationState: .userConfirmed,
             confidenceScore: 1.0,
             note: cleanNote.isEmpty ? "Scanned receipt" : cleanNote,
+            splits: prefilledSplits.count >= 2 ? prefilledSplits : [],
             hasVerifiedDate: true,
             category: category
         )
         modelContext.insert(tx)
         try? modelContext.save()
         dismiss()
+    }
+
+    private func suggestSplitsFromOCR() async {
+        guard let total = parsedAmount, total > 0 else { return }
+        isSuggestingSplits = true
+        splitStatusText = nil
+        let catPairs = categories.map { ($0.id, $0.name) }
+        let defaultCatName = categories.first { $0.id == selectedCategoryID }?.name ?? "Other"
+        let suggested = await ReceiptScannerEngine.suggestSplits(
+            rawText: rawOCRText,
+            totalAmount: total,
+            availableCategories: catPairs,
+            defaultCategoryName: defaultCatName,
+            useAI: aiFeaturesEnabled
+        )
+        isSuggestingSplits = false
+        if suggested.count >= 2 {
+            prefilledSplits = suggested
+        } else {
+            prefilledSplits = []
+            splitStatusText = "Only one category detected. You can split manually after saving."
+        }
     }
 }
 

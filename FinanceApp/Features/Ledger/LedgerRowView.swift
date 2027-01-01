@@ -59,6 +59,25 @@ struct LedgerRowView: View {
                             .foregroundStyle(AppColor.inkTertiary)
                     }
 
+                    if transaction.isSplit {
+                        Text("Split · \(transaction.splits.count)")
+                            .font(.appPill)
+                            .foregroundStyle(AppColor.todaySpend)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(AppColor.todaySpend.opacity(0.12), in: Capsule())
+                    }
+
+                    if let firstTag = transaction.tags.first {
+                        Text("#\(firstTag)")
+                            .font(.appPill)
+                            .foregroundStyle(AppColor.sage)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(AppColor.sageTint, in: Capsule())
+                            .lineLimit(1)
+                    }
+
                     if transaction.isPending {
                         Text("Pending")
                             .font(.appPill)

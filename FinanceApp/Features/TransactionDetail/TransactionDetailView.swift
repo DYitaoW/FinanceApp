@@ -23,6 +23,8 @@ struct TransactionDetailView: View {
             VStack(alignment: .leading, spacing: 20) {
                 headerSection
                 metadataCard
+                TransactionSplitCard(transaction: transaction, categories: categories)
+                TransactionTagsCard(transaction: transaction)
                 sourcesSection
                 editCard
             }
@@ -111,12 +113,9 @@ struct TransactionDetailView: View {
                     } label: {
                         let cardLabel: String = {
                             guard let card = transaction.cardAccount else {
-                                return transaction.cardHint ?? "Unassigned"
+                                return "No info detected"
                             }
-                            if let group = card.trimmedGroupName {
-                                return "\(card.displayName) · \(group)"
-                            }
-                            return card.displayName
+                            return card.trimmedGroupName ?? card.shortLabel ?? card.displayName
                         }()
                         HStack(spacing: 4) {
                             Text(cardLabel)

@@ -49,6 +49,7 @@ struct BudgetView: View {
     @State private var activeSheet: ActiveSheet?
     @State private var editingRule: BudgetRule?
     @State private var activeDestination: HomeDestination?
+    @State private var isAIAvailable: Bool = AIModelRuntime.cachedIsAvailable
 
     private enum HomeDestination: Hashable {
         case categories
@@ -57,7 +58,7 @@ struct BudgetView: View {
     }
 
     private var showAssistantMenuItem: Bool {
-        aiFeaturesEnabled && FoundationModelCategorizer.isAvailable
+        aiFeaturesEnabled && isAIAvailable
     }
 
     private enum ActiveSheet: Identifiable {
@@ -370,8 +371,10 @@ struct BudgetView: View {
         let recurringNames = Trip.normalizedRecurringNames(from: recurringExpenses)
         for tx in periodTxs where tx.isCountedInSpending {
             guard let amt = tx.signedSpendingAmount(in: homeCurrency) else { continue }
-            if let catID = tx.category?.id {
-                spentByCategory[catID, default: .zero] += amt
+            for alloc in tx.categoryAllocations(in: homeCurrency) {
+                if let catID = alloc.categoryID {
+                    spentByCategory[catID, default: .zero] += alloc.amount
+                }
             }
             let isExcluded = !excluded.isEmpty && excluded.contains { $0.includesTransaction(tx, recurringNames: recurringNames) }
             if !isExcluded {
@@ -487,11 +490,13 @@ struct BudgetView: View {
 
                         if isCurrentPeriod {
                             VStack(alignment: .leading, spacing: 6) {
-                                sectionTitle("THIS WEEK")
+                                sectionTitle("CALENDAR")
 
                                 WeeklySpendStripView(
                                     transactions: allTransactions,
                                     homeCurrency: homeCurrency,
+                                    recurringExpenses: recurringExpenses,
+                                    showFullCalendarLink: true,
                                     onOpenDay: onOpenTransactionsDay
                                 )
                             }
@@ -610,6 +615,10 @@ struct BudgetView: View {
                 }
             }
             .task(id: "\(activePeriod.key)|\(pacingModeRaw)|\(trips.count)|\(refreshNonce)") {
+                let liveAI = AIModelRuntime.refreshAvailabilityCache()
+                if liveAI != isAIAvailable {
+                    isAIAvailable = liveAI
+                }
                 loadHomeTransactions()
             }
             .sheet(item: $activeSheet, onDismiss: { refreshNonce &+= 1 }) { sheet in
@@ -889,7 +898,7 @@ struct BudgetView: View {
         guard let categoryID else { return [] }
         return allTransactions.filter {
             $0.isCountedInSpending
-                && $0.category?.id == categoryID
+                && $0.matchesCategory(id: categoryID)
                 && $0.occurredAt >= activePeriod.start
                 && $0.occurredAt < activePeriod.end
         }
@@ -944,6 +953,7 @@ struct BudgetView: View {
             } label: {
                 TabHeaderIcon(systemName: "slider.horizontal.3")
             }
+            .menuOrder(.fixed)
             .accessibilityLabel("Home controls and settings")
         }
     }

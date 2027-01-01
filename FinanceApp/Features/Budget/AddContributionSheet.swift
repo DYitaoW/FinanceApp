@@ -16,9 +16,24 @@ struct AddContributionSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 18) {
-                Text(goal.name)
-                    .font(.appScreenTitle)
-                    .foregroundStyle(AppColor.inkPrimary)
+                HStack(spacing: 10) {
+                    Text(goal.name)
+                        .font(.appScreenTitle)
+                        .foregroundStyle(AppColor.inkPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                    if isAmountFocused {
+                        Button("Done") {
+                            isAmountFocused = false
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(AppColor.sage)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(AppColor.sageTint, in: Capsule())
+                        .buttonStyle(.plain)
+                    }
+                }
 
                 TextField("Amount", text: $amountText)
                     .keyboardType(.decimalPad)
@@ -78,14 +93,6 @@ struct AddContributionSheet: View {
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(AppColor.inkSecondary)
                     }
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") {
-                        isAmountFocused = false
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(AppColor.sage)
                 }
             }
         }

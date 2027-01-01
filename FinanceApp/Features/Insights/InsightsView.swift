@@ -14,12 +14,17 @@ struct InsightsView: View {
     @AppStorage(AppPreferences.insightsTimeframeKey) private var timeframeRaw: String = InsightsCalculations.Timeframe.monthly.rawValue
     @AppStorage(AppPreferences.aiFeaturesEnabledKey) private var aiFeaturesEnabled: Bool = true
     @AppStorage(AppPreferences.cardTrackingEnabledKey) private var cardTrackingEnabled: Bool = false
+    @AppStorage(AppPreferences.monthlyIncomeAmountKey) private var monthlyIncomeRaw: String = ""
 
     @State private var periodOffset: Int
     @State private var activeDestination: InsightsDestination?
     @State private var cached: InsightsSnapshot = .empty
+    @State private var hasLoadedOnce: Bool = false
+    @State private var isLoading: Bool = true
     @State private var loadedDataVersion: Int = -1
     @State private var refreshNonce: Int = 0
+    @State private var showingBudgetSettings: Bool = false
+    @State private var isAIAvailable: Bool = AIModelRuntime.cachedIsAvailable
 
     private let isPushedSnapshot: Bool
 
@@ -40,6 +45,8 @@ struct InsightsView: View {
         let radarMonthlyEstimate: Decimal
         let cardRows: [CardAccountDetector.CardSpendRow]
         let cards: [CardAccount]
+        let cashFlow: InsightsFlowCalculations.CashFlowBreakdown
+        let streakSummary: InsightsFlowCalculations.StreakSummary
 
         static let empty = InsightsSnapshot(
             summary: InsightsCalculations.PeriodSummary(
@@ -60,7 +67,9 @@ struct InsightsView: View {
             radarItems: [],
             radarMonthlyEstimate: .zero,
             cardRows: [],
-            cards: []
+            cards: [],
+            cashFlow: .empty,
+            streakSummary: .empty
         )
     }
 
@@ -70,7 +79,7 @@ struct InsightsView: View {
     }
 
     private var showAssistantMenuItem: Bool {
-        aiFeaturesEnabled && FoundationModelCategorizer.isAvailable
+        aiFeaturesEnabled && isAIAvailable
     }
 
     private var timeframe: InsightsCalculations.Timeframe {
@@ -93,7 +102,7 @@ struct InsightsView: View {
     }
 
     private var cacheKey: String {
-        "\(diskCacheKey)|\(refreshNonce)"
+        "\(diskCacheKey)|\(monthlyIncomeRaw)|\(refreshNonce)"
     }
 
     var body: some View {
@@ -103,7 +112,13 @@ struct InsightsView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
                 .task(id: cacheKey) {
-                    loadInsights()
+                    Task.detached(priority: .utility) {
+                        let liveAI = AIModelRuntime.refreshAvailabilityCache()
+                        await MainActor.run {
+                            if liveAI != isAIAvailable { isAIAvailable = liveAI }
+                        }
+                    }
+                    await loadInsights()
                 }
         } else {
             NavigationStack {
@@ -161,7 +176,13 @@ struct InsightsView: View {
                     periodOffset = 0
                 }
                 .task(id: cacheKey) {
-                    loadInsights()
+                    Task.detached(priority: .utility) {
+                        let liveAI = AIModelRuntime.refreshAvailabilityCache()
+                        await MainActor.run {
+                            if liveAI != isAIAvailable { isAIAvailable = liveAI }
+                        }
+                    }
+                    await loadInsights()
                 }
                 .navigationDestination(item: $activeDestination) { destination in
                     switch destination {
@@ -171,13 +192,22 @@ struct InsightsView: View {
                         SettingsView()
                     }
                 }
+                .sheet(isPresented: $showingBudgetSettings, onDismiss: { refreshNonce &+= 1 }) {
+                    BudgetSettingsSheet()
+                }
             }
         }
     }
 
     private var mainScrollContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            if isLoading && !hasLoadedOnce {
+                InsightsSkeletonContent()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(AppMetrics.screenMargin)
+                    .transition(.opacity)
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
                 InsightsHeroCard(
                     summary: cached.summary,
                     monthLabel: activePeriod.label,
@@ -252,6 +282,54 @@ struct InsightsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
+                    sectionTitle("CASH FLOW")
+                    NavigationLink {
+                        CashFlowDetailView(initialPeriodOffset: periodOffset)
+                    } label: {
+                        if cached.cashFlow.periodLabel == activePeriod.label {
+                            CashFlowSankeyCard(
+                                flow: cached.cashFlow,
+                                homeCurrency: homeCurrency,
+                                style: .compact,
+                                showChevron: true,
+                                showIncomeHint: false
+                            )
+                        } else {
+                            SkeletonCard(chartHeight: 190, rows: 0)
+                        }
+                    }
+                    .navigationLinkIndicatorVisibility(.hidden)
+                    .buttonStyle(.plain)
+
+                    if cached.cashFlow.periodLabel == activePeriod.label && !cached.cashFlow.hasIncome {
+                        Button {
+                            showingBudgetSettings = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.caption)
+                                Text("Add monthly income in Budget Settings")
+                                    .font(.caption.weight(.medium))
+                                Spacer()
+                            }
+                            .foregroundStyle(AppColor.sage)
+                            .padding(.horizontal, 6)
+                            .padding(.top, 2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionTitle("STREAKS & MILESTONES")
+                    if cached.cashFlow.periodLabel == activePeriod.label {
+                        StreaksMilestonesCard(summary: cached.streakSummary)
+                    } else {
+                        SkeletonCard(chartHeight: nil, rows: 1)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
                     sectionTitle("SUBSCRIPTIONS & RECURRING")
                     InsightsRecurringCard(
                         items: cached.radarItems,
@@ -262,12 +340,15 @@ struct InsightsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AppMetrics.screenMargin)
+            .transition(.opacity)
+            }
         }
+        .animation(.easeOut(duration: 0.22), value: hasLoadedOnce)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppColor.canvas)
     }
 
-    private func loadInsights() {
+    private func loadInsights() async {
         let tf = timeframe
         let period = activePeriod
         let priorPeriod = InsightsCalculations.period(for: tf, offset: periodOffset - 1)
@@ -291,13 +372,24 @@ struct InsightsView: View {
                 radarItems: stored.radarItems,
                 radarMonthlyEstimate: stored.radarMonthlyEstimate,
                 cardRows: stored.cardRows,
-                cards: loadedCards
+                cards: loadedCards,
+                cashFlow: cached.cashFlow,
+                streakSummary: cached.streakSummary
             )
-            if stored.dataVersion == currentVersion {
+            hasLoadedOnce = true
+            isLoading = false
+            if stored.dataVersion == currentVersion && cached.cashFlow.periodLabel == period.label {
                 loadedDataVersion = currentVersion
                 return
             }
+        } else if !hasLoadedOnce {
+            isLoading = true
         }
+
+        // Yield briefly so tab switch / push renders the moving skeleton loader immediately
+        // before running SwiftData fetch & aggregation.
+        try? await Task.sleep(for: .milliseconds(35))
+        guard !Task.isCancelled else { return }
 
         // One-shot fetch avoids live SwiftData observation overhead during tab switches.
         // Scope transactions to the widest window needed (active/prior period, 180-day radar,
@@ -316,6 +408,8 @@ struct InsightsView: View {
         let scopedTransactions = (try? modelContext.fetch(txDescriptor)) ?? []
         let budgetRules = (try? modelContext.fetch(FetchDescriptor<BudgetRule>())) ?? []
         let recurringExpenses = (try? modelContext.fetch(FetchDescriptor<RecurringExpense>(sortBy: [SortDescriptor(\.nextDueDate)]))) ?? []
+
+        guard !Task.isCancelled else { return }
 
         let monthlyBudget = budgetRules.first(where: \.isOverallCap)?.monthlyLimit ?? .zero
         let overallBudget = InsightsCalculations.periodBudget(monthlyBudget: monthlyBudget, timeframe: tf)
@@ -394,6 +488,33 @@ struct InsightsView: View {
             )
             : []
 
+        let contributions = (try? modelContext.fetch(FetchDescriptor<SavingsContribution>())) ?? []
+        let openReviews = ReviewItem.visibleOpenItems(
+            from: (try? modelContext.fetch(FetchDescriptor<ReviewItem>(predicate: #Predicate { $0.statusRaw == "open" }))) ?? []
+        )
+        let configuredIncome = DecimalParser.parseExactDecimal(monthlyIncomeRaw) ?? .zero
+        let cashFlow = InsightsFlowCalculations.cashFlow(
+            transactions: scopedTransactions,
+            recurringExpenses: recurringExpenses,
+            contributions: contributions,
+            monthlyIncome: configuredIncome,
+            period: period,
+            timeframe: tf,
+            homeCurrency: currency
+        )
+        let streakSummary = InsightsFlowCalculations.streakSummary(
+            transactions: scopedTransactions,
+            recurringExpenses: recurringExpenses,
+            period: period,
+            overallBudget: overallBudget,
+            totalSpent: summary.totalSpent,
+            savingsAdded: cashFlow.savingsAdded,
+            openReviewCount: openReviews.count,
+            homeCurrency: currency
+        )
+
+        guard !Task.isCancelled else { return }
+
         cached = InsightsSnapshot(
             summary: summary,
             overallBudget: overallBudget,
@@ -405,8 +526,12 @@ struct InsightsView: View {
             radarItems: radar.items,
             radarMonthlyEstimate: radar.monthlyEstimate,
             cardRows: cardRows,
-            cards: cards
+            cards: cards,
+            cashFlow: cashFlow,
+            streakSummary: streakSummary
         )
+        hasLoadedOnce = true
+        isLoading = false
         loadedDataVersion = currentVersion
         AppSummaryCache.saveInsights(
             .init(

@@ -581,7 +581,9 @@ nonisolated enum BudgetCalculations {
         transactions.reduce(Decimal.zero) { partial, tx in
             guard tx.isCountedInSpending else { return partial }
             guard tx.occurredAt >= period.start && tx.occurredAt < period.end else { return partial }
-            if let categoryID, tx.category?.id != categoryID { return partial }
+            if let categoryID {
+                return partial + tx.amountForCategory(id: categoryID, in: homeCurrency)
+            }
             guard let amount = tx.signedSpendingAmount(in: homeCurrency) else { return partial }
             return partial + amount
         }
@@ -658,7 +660,9 @@ nonisolated enum BudgetCalculations {
         transactions.reduce(Decimal.zero) { partial, tx in
             guard tx.isCountedInSpending else { return partial }
             guard calendar.isDate(tx.occurredAt, equalTo: monthDate, toGranularity: .month) else { return partial }
-            if let categoryID, tx.category?.id != categoryID { return partial }
+            if let categoryID {
+                return partial + tx.amountForCategory(id: categoryID, in: homeCurrency)
+            }
             guard let amount = tx.signedSpendingAmount(in: homeCurrency) else { return partial }
             return partial + amount
         }

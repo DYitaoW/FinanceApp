@@ -26,7 +26,7 @@ struct ContentView: View {
     @State private var quickAssistantSheetPresented: Bool = false
 
     private var canShowAssistant: Bool {
-        aiFeaturesEnabled && FoundationModelCategorizer.isAvailable
+        aiFeaturesEnabled && AIModelRuntime.cachedIsAvailable
     }
 
     var body: some View {

@@ -21,6 +21,15 @@ struct AssistantStructuredReply {
     @Guide(description: "Optional short natural follow-up question under 7 words, or nil if none.")
     let suggestedFollowUp: String?
 }
+
+@Generable
+struct FollowUpResolution {
+    @Guide(description: "Rewrite the user's new follow-up into a complete, standalone spending question combining prior intent with the new month/category/entity. Keep exact numbers and names.")
+    let standaloneQuestion: String
+
+    @Guide(description: "Primary tool needed: spendingSummary, budgetStatus, comparePeriods, topMerchants, savingsGoals, recurringBills, searchTransactions, tripSummary, unusualCharges, or explanation.")
+    let primaryTool: String
+}
 #endif
 
 /// Coordinates on-device `FoundationModels` turns with:
@@ -91,14 +100,26 @@ final class AssistantEngine {
 
         let collector = AssistantCardCollector()
         let dateInfo = snapshot.dateContextLine()
-        let lowerPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let isFollowUpWhy = Self.isFollowUpExplanation(lowerPrompt)
+        let rawLower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isFollowUpWhy = Self.isFollowUpExplanation(rawLower)
         let latestCard = AssistantContextCompactor.latestCardDetails(in: history)
         let liveContext = snapshot.compactContextSummary()
+
+        // Resolve elliptical follow-ups (e.g. "average spend in december" -> "what about in november")
+        // so tool selection AND the reasoning session keep the prior question's exact metric/intent.
+        let resolved = await Self.resolveEffectivePrompt(
+            prompt: prompt,
+            history: history,
+            latestCard: latestCard,
+            dateInfo: dateInfo
+        )
+        let effectivePrompt = resolved.prompt
+        let lowerPrompt = effectivePrompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         // Dynamically select only the relevant tools for this turn.
         let tools = Self.selectTools(
             for: lowerPrompt,
+            preferredTool: resolved.preferredTool,
             isFollowUpWhy: isFollowUpWhy,
             hasLatestCard: !latestCard.isEmpty,
             snapshot: snapshot,
@@ -115,24 +136,29 @@ final class AssistantEngine {
             ? "Categories: \(snapshot.categories.map(\.name).joined(separator: ", ")).\n"
             : ""
 
-        let followUpRule = (isFollowUpWhy && !latestCard.isEmpty)
-            ? "The user is asking a FOLLOW-UP explanation about the previous result below. Answer their 'why' directly in 1–2 plain, specific sentences using these exact figures (do NOT repeat the prior summary):\nPrevious result: \(latestCard)\n"
-            : ""
+        let followUpRule: String
+        if isFollowUpWhy && !latestCard.isEmpty {
+            followUpRule = "The user is asking a FOLLOW-UP explanation about the previous result below. Answer their 'why' directly in 1–2 plain, specific sentences using these exact figures (do NOT repeat the prior summary):\nPrevious result: \(latestCard)\n"
+        } else if resolved.wasRewritten {
+            followUpRule = "FOLLOW-UP CONTEXT: The user typed \"\(prompt)\", which resolves to \"\(effectivePrompt)\". Call tools specifically for the NEW period/topic requested. Do NOT default to the current month's Snapshot unless the user asked about this month.\n"
+        } else {
+            followUpRule = ""
+        }
 
         let memoryBlock = AssistantMemoryStore.promptBlock()
 
         let baseInstructions = """
         You are Kandy, a friendly, warm, slightly playful dog-themed on-device spending helper. Currency: \(snapshot.homeCurrency).
         Date Info: \(dateInfo)
-        \(memoryBlock)\(categoryLine)Snapshot:
+        \(memoryBlock)\(categoryLine)Current-month Snapshot (reference only — call tools for any other month/period):
         \(liveContext)
-        \(followUpRule)Rules: Never invent dollar amounts or calculate dates/days yourself—use the exact numbers in Date Info, Snapshot, and tool outputs. For draft actions, tell the user to tap Save/Add/Update to confirm. Lead with a direct verdict when helpful. Reply in 1–3 concise, specific sentences; do not repeat earlier messages verbatim. Keep any dog pun very light (at most occasionally).
+        \(followUpRule)Rules: Never invent dollar amounts or calculate dates/days yourself—use the exact numbers in Date Info, Snapshot, and tool outputs. Answer the exact metric and timeframe asked (e.g., if asked about November or average/day, report November's exact figure from the tool). For draft actions, tell the user to tap Save/Add/Update to confirm. Lead with a direct verdict when helpful. Reply in 1–3 concise, specific sentences; do not repeat earlier messages verbatim. Keep any dog pun very light (at most occasionally).
         """
 
         // Exact dynamic token budget including actual tool schema overhead.
         let totalBudget = AIModelRuntime.contextSize
         let baseTokens = await AIModelRuntime.exactTokenCount(for: baseInstructions)
-        let promptTokens = await AIModelRuntime.exactTokenCount(for: prompt)
+        let promptTokens = await AIModelRuntime.exactTokenCount(for: effectivePrompt)
         let toolTokens: Int
         if tools.isEmpty {
             toolTokens = 0
@@ -148,7 +174,7 @@ final class AssistantEngine {
         let compacted = await AssistantContextCompactor.buildBudgetedContext(
             history: history,
             existingSummary: existingSummary,
-            currentPrompt: prompt,
+            currentPrompt: effectivePrompt,
             budgetTokens: historyBudget,
             knownCategories: snapshot.categories.map(\.name),
             knownMerchants: uniqueMerchants
@@ -165,11 +191,11 @@ final class AssistantEngine {
         do {
             let replyText: String
             let modelFollowUp: String?
-            if let structured = try? await session.respond(to: prompt, generating: AssistantStructuredReply.self) {
+            if let structured = try? await session.respond(to: effectivePrompt, generating: AssistantStructuredReply.self) {
                 replyText = structured.content.summary.trimmingCharacters(in: .whitespacesAndNewlines)
                 modelFollowUp = structured.content.suggestedFollowUp?.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
-                let response = try await session.respond(to: prompt)
+                let response = try await session.respond(to: effectivePrompt)
                 replyText = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
                 modelFollowUp = nil
             }
@@ -188,7 +214,7 @@ final class AssistantEngine {
         } catch {
             if AIModelRuntime.isContextExceededError(error) {
                 let compactSession = LanguageModelSession(tools: tools, instructions: baseInstructions)
-                if let retryResponse = try? await compactSession.respond(to: prompt) {
+                if let retryResponse = try? await compactSession.respond(to: effectivePrompt) {
                     let cards = await collector.drain()
                     let trimmed = retryResponse.content.trimmingCharacters(in: .whitespacesAndNewlines)
                     let followUps = Self.buildFollowUps(for: cards, modelSuggestion: nil, isFollowUpWhy: isFollowUpWhy)
@@ -323,6 +349,113 @@ final class AssistantEngine {
     }
 
     #if canImport(FoundationModels)
+    private static let monthNames: [String] = [
+        "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december",
+        "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sept", "sep", "oct", "nov", "dec"
+    ]
+
+    private static func isEllipticalFollowUp(_ lower: String) -> Bool {
+        let cues = [
+            "what about", "how about", "and in ", "and for ", "and last ", "and this ",
+            "same for", "same in", "same thing", "now in ", "now for ", "instead",
+            "that month", "that category", "that merchant", "for that", "compared to"
+        ]
+        if cues.contains(where: { lower.contains($0) }) { return true }
+        let words = lower.split(whereSeparator: \.isWhitespace)
+        if words.count <= 4 && monthNames.contains(where: { m in words.contains(where: { $0.trimmingCharacters(in: .punctuationCharacters) == m }) }) {
+            return true
+        }
+        return false
+    }
+
+    private static func extractMonthToken(from lower: String) -> String? {
+        let words = lower.split(whereSeparator: \.isWhitespace).map {
+            $0.trimmingCharacters(in: .punctuationCharacters)
+        }
+        for full in monthNames where words.contains(full) {
+            return full
+        }
+        return nil
+    }
+
+    /// Resolves short follow-up prompts against the previous user turn + assistant reply.
+    /// Uses an instant deterministic month/period slot swap first, falling back to a tiny
+    /// zero-tool `@Generable` micro-router only for ambiguous follow-ups.
+    private static func resolveEffectivePrompt(
+        prompt: String,
+        history: [AssistantChatMessage],
+        latestCard: String,
+        dateInfo: String
+    ) async -> (prompt: String, preferredTool: String?, wasRewritten: Bool) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        guard !history.isEmpty,
+              !isFollowUpExplanation(lower),
+              let lastUser = AssistantContextCompactor.latestUserPrompt(in: history) else {
+            return (trimmed, nil, false)
+        }
+
+        let isFollowUp = isEllipticalFollowUp(lower)
+        guard isFollowUp else {
+            return (trimmed, nil, false)
+        }
+
+        let lastUserLower = lastUser.lowercased()
+        // 1) Fast deterministic swap: e.g. "average spend in december" + "what about in november"
+        //    -> "average spend in november" (<1ms, zero extra LLM wait, lossless!).
+        if let newMonth = extractMonthToken(from: lower) {
+            if let oldMonth = extractMonthToken(from: lastUserLower) {
+                let swapped = lastUser.replacingOccurrences(
+                    of: oldMonth,
+                    with: newMonth.capitalized,
+                    options: [.caseInsensitive]
+                )
+                if swapped.lowercased() != lastUserLower {
+                    return (swapped, nil, true)
+                }
+            } else {
+                return ("\(lastUser) in \(newMonth.capitalized)", nil, true)
+            }
+        }
+        if lower.contains("last month") || lower.contains("previous month") {
+            if let oldMonth = extractMonthToken(from: lastUserLower) {
+                let swapped = lastUser.replacingOccurrences(of: oldMonth, with: "last month", options: [.caseInsensitive])
+                return (swapped, nil, true)
+            }
+        }
+
+        // 2) Fallback tiny zero-tool `@Generable` micro-router for ambiguous follow-ups.
+        let recentUserTurns = history
+            .filter { $0.role == .user }
+            .suffix(2)
+            .map { "User: \($0.text)" }
+            .joined(separator: "\n")
+        let lastAssistant = history.reversed().first(where: { $0.role == .assistant })?.text ?? ""
+        let cardLine = latestCard.isEmpty ? "" : "\nLast card data: \(latestCard)"
+
+        let routerInstructions = """
+        Rewrite the user's new follow-up into ONE complete standalone question using prior chat context.
+        Date Info: \(dateInfo)
+        Keep the previous metric/topic (like "average daily spend", "top merchants", "budget status") and apply the user's new month, category, or merchant.
+        """
+        let routerPrompt = """
+        Recent user turns:
+        \(recentUserTurns)
+        Last assistant reply: \(String(lastAssistant.prefix(240)))\(cardLine)
+        New follow-up: \(trimmed)
+        """
+        let router = LanguageModelSession(instructions: routerInstructions)
+        if let result = try? await router.respond(to: routerPrompt, generating: FollowUpResolution.self) {
+            let rewritten = result.content.standaloneQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+            if rewritten.count >= 6 {
+                return (rewritten, result.content.primaryTool, true)
+            }
+        }
+
+        return ("\(lastUser) (Follow-up: \(trimmed))", nil, true)
+    }
+
     private static func isFollowUpExplanation(_ lower: String) -> Bool {
         let cues = [
             "why", "how come", "explain", "reason", "what makes", "why was",
@@ -333,6 +466,7 @@ final class AssistantEngine {
 
     private static func selectTools(
         for lower: String,
+        preferredTool: String? = nil,
         isFollowUpWhy: Bool,
         hasLatestCard: Bool,
         snapshot: AssistantDataSnapshot,
@@ -346,6 +480,32 @@ final class AssistantEngine {
 
         var selected: [any Tool] = []
         let hasAny: ([String]) -> Bool = { words in words.contains { lower.contains($0) } }
+
+        // Honor micro-router's explicit tool pick first if present.
+        if let preferred = preferredTool?.lowercased() {
+            switch preferred {
+            case "spendingsummary":
+                selected.append(GetSpendingSummaryTool(snapshot: snapshot, collector: collector))
+            case "budgetstatus":
+                selected.append(GetBudgetStatusTool(snapshot: snapshot, collector: collector))
+            case "compareperiods":
+                selected.append(ComparePeriodsTool(snapshot: snapshot, collector: collector))
+            case "topmerchants":
+                selected.append(TopMerchantsTool(snapshot: snapshot, collector: collector))
+            case "savingsgoals":
+                selected.append(GetSavingsGoalsTool(snapshot: snapshot, collector: collector))
+            case "recurringbills":
+                selected.append(ListRecurringBillsTool(snapshot: snapshot, collector: collector))
+            case "searchtransactions":
+                selected.append(SearchTransactionsTool(snapshot: snapshot, collector: collector))
+            case "tripsummary":
+                selected.append(GetTripSummaryTool(snapshot: snapshot, collector: collector))
+            case "unusualcharges":
+                selected.append(FindUnusualChargesTool(snapshot: snapshot, collector: collector))
+            default:
+                break
+            }
+        }
 
         if hasAny(["log ", "add expense", "spent $", "paid $", "bought ", "record ", "refund of", "add a "]) &&
            !hasAny(["how much", "did i", "total", "compare", "budget", "goal"]) {
@@ -399,7 +559,8 @@ final class AssistantEngine {
             selected.append(SearchTransactionsTool(snapshot: snapshot, collector: collector))
         }
 
-        if hasAny(["how much", "total", "summary", "spend", "spent", "average", "today", "this week", "this month", "ytd"]) {
+        let mentionsNamedMonth = Self.extractMonthToken(from: lower) != nil
+        if mentionsNamedMonth || hasAny(["how much", "total", "summary", "spend", "spent", "average", "today", "this week", "this month", "ytd"]) {
             selected.append(GetSpendingSummaryTool(snapshot: snapshot, collector: collector))
         }
 

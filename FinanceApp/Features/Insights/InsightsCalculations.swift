@@ -378,15 +378,23 @@ nonisolated enum InsightsCalculations {
     ) -> [CategorySlice] {
         var totalsByID: [String: (categoryID: UUID?, name: String, symbol: String, amount: Decimal)] = [:]
 
+        let symbolLookup: [UUID: String] = rules.reduce(into: [:]) { dict, rule in
+            guard let cat = rule.category else { return }
+            dict[cat.id] = cat.symbolName
+        }
+
         for tx in transactions where tx.isCountedInSpending {
             guard tx.occurredAt >= period.start && tx.occurredAt < period.end else { continue }
-            guard let amount = tx.signedSpendingAmount(in: homeCurrency), amount != 0 else { continue }
-            let cat = tx.category
-            let key = cat?.id.uuidString ?? "other"
-            let name = cat?.name ?? "Other"
-            let symbol = cat?.symbolName ?? "tag"
-            let existing = totalsByID[key]
-            totalsByID[key] = (cat?.id, name, symbol, (existing?.amount ?? .zero) + amount)
+            for alloc in tx.categoryAllocations(in: homeCurrency, symbolLookup: symbolLookup) where alloc.amount != 0 {
+                let key = alloc.categoryID?.uuidString ?? alloc.categoryName.lowercased()
+                let existing = totalsByID[key]
+                totalsByID[key] = (
+                    alloc.categoryID,
+                    alloc.categoryName,
+                    existing?.symbol ?? alloc.symbolName,
+                    (existing?.amount ?? .zero) + alloc.amount
+                )
+            }
         }
 
         let positiveTotals = totalsByID

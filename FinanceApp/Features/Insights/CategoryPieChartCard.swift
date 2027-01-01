@@ -423,9 +423,9 @@ struct CategoryPieChartCard: View {
                 return false
             }
             if let catID = slice.categoryID {
-                return tx.category?.id == catID
+                return tx.matchesCategory(id: catID)
             }
-            return tx.category == nil
+            return !tx.isSplit && tx.category == nil
         }
     }
 
@@ -471,6 +471,17 @@ struct CategoryPieChartCard: View {
                                     Text(tx.direction.displayName)
                                         .font(.caption2.weight(.medium))
                                         .foregroundStyle(tx.direction == .refund ? AppColor.refund : AppColor.inkSecondary)
+
+                                    if let cardLabel = tx.cardAccount?.shortLabel {
+                                        Text("·")
+                                            .font(.caption2)
+                                            .foregroundStyle(AppColor.inkTertiary)
+
+                                        Text(cardLabel)
+                                            .font(.caption2)
+                                            .foregroundStyle(AppColor.inkTertiary)
+                                            .lineLimit(1)
+                                    }
                                 }
                             }
 

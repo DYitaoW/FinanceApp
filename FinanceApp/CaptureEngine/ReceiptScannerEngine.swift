@@ -392,4 +392,170 @@ nonisolated enum ReceiptScannerEngine {
         }
     }
     #endif
+
+    // MARK: - Optional Split Prefill from Receipt Line Items
+
+    /// Best-effort line-item category split prefill for scanned receipts.
+    /// Always re-balances the exact `Decimal` remainder onto the largest bucket so
+    /// the returned splits sum identically to `totalAmount`.
+    static func suggestSplits(
+        rawText: String,
+        totalAmount: Decimal,
+        availableCategories: [(id: UUID, name: String)],
+        defaultCategoryName: String = "Other",
+        useAI: Bool = false
+    ) async -> [TransactionSplit] {
+        guard totalAmount > 0, !availableCategories.isEmpty else { return [] }
+        let lines = rawText
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        let skipWords = [
+            "subtotal", "sub total", "sub-total", "grand total", "total", "tax",
+            "vat", "gst", "tip", "gratuity", "savings", "saved", "discount",
+            "change", "cash", "tendered", "visa", "mastercard", "amex", "debit",
+            "credit", "apple pay", "balance", "thank you", "receipt", "items sold",
+            "approved", "auth", "points", "rewards"
+        ]
+
+        let amountRegex = try? NSRegularExpression(pattern: #"\$?\s*(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})\s*[A-Z]?$"#)
+        var buckets: [String: Decimal] = [:]
+
+        func resolveCategoryName(for itemText: String) -> String {
+            let lower = itemText.lowercased()
+            let keywordMap: [(keywords: [String], candidates: [String])] = [
+                (["milk", "egg", "bread", "apple", "banana", "berry", "produce", "chicken", "beef", "salmon", "cheese", "yogurt", "cereal", "pasta", "rice", "coffee bean", "oat", "avocado", "spinach", "organic", "grocery", "deli", "bakery"], ["Groceries", "Food"]),
+                (["soap", "shampoo", "detergent", "towel", "tissue", "tp ", "toilet paper", "paper towel", "trash bag", "sponge", "cleaner", "bleach", "dishwasher", "foil", "wrap", "bulb", "battery"], ["Household", "Home", "Shopping"]),
+                (["vitamin", "ibuprofen", "tylenol", "advil", "band-aid", "medicine", "pharmacy", "rx", "lotion", "toothpaste", "floss", "first aid", "allergy"], ["Health", "Medical", "Personal Care", "Shopping"]),
+                (["shirt", "pants", "socks", "shoe", "jacket", "dress", "hoodie", "apparel", "jeans", "sweater", "hat"], ["Clothing", "Shopping"]),
+                (["cable", "charger", "usb", "airpod", "laptop", "adapter", "hdmi", "headphone", "case", "screen", "batteries"], ["Electronics", "Tech", "Shopping"]),
+                (["dog", "cat", "pet", "kibble", "treat", "litter"], ["Pets", "Shopping"]),
+                (["latte", "espresso", "burger", "pizza", "taco", "sushi", "lunch", "dinner", "cafe", "donut", "muffin"], ["Dining", "Coffee", "Food"])
+            ]
+            for rule in keywordMap where rule.keywords.contains(where: { lower.contains($0) }) {
+                for candidate in rule.candidates {
+                    if let match = availableCategories.first(where: { $0.name.lowercased().contains(candidate.lowercased()) }) {
+                        return match.name
+                    }
+                }
+            }
+            let merchGuess = MerchantCategorizer.match(for: itemText).category
+            if let exact = availableCategories.first(where: { $0.name.lowercased() == merchGuess.lowercased() }) {
+                return exact.name
+            }
+            return availableCategories.first(where: { $0.name.lowercased() == defaultCategoryName.lowercased() })?.name
+                ?? availableCategories.first(where: { $0.name == "Other" })?.name
+                ?? availableCategories[0].name
+        }
+
+        for line in lines {
+            let lower = line.lowercased()
+            if skipWords.contains(where: { lower.contains($0) }) { continue }
+            guard let regex = amountRegex else { continue }
+            let nsRange = NSRange(line.startIndex..., in: line)
+            guard let match = regex.firstMatch(in: line, range: nsRange),
+                  let amtRange = Range(match.range(at: 1), in: line),
+                  let amt = DecimalParser.parseExactDecimal(String(line[amtRange])),
+                  amt > 0, amt < totalAmount else { continue }
+
+            let labelPart = String(line[..<amtRange.lowerBound]).trimmingCharacters(in: CharacterSet.whitespaces.union(.punctuationCharacters))
+            let letters = labelPart.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+            guard letters >= 2 else { continue }
+
+            let catName = resolveCategoryName(for: labelPart)
+            buckets[catName, default: .zero] += amt
+        }
+
+        // Optional AI pass when local deterministic parsing found fewer than 2 buckets.
+        #if canImport(FoundationModels)
+        if useAI, buckets.count < 2, AIModelRuntime.cachedIsAvailable {
+            let aiBuckets = await suggestSplitsWithAI(
+                rawText: rawText,
+                categoryNames: availableCategories.map(\.name)
+            )
+            if aiBuckets.count >= 2 {
+                buckets = aiBuckets
+            }
+        }
+        #endif
+
+        guard !buckets.isEmpty else { return [] }
+
+        var sorted = buckets.sorted { $0.value > $1.value }
+        let sum = sorted.reduce(Decimal.zero) { $0 + $1.value }
+        if sum > totalAmount {
+            // Scale proportionally down to totalAmount while preserving exact sum.
+            var running = Decimal.zero
+            for i in sorted.indices {
+                if i == sorted.count - 1 {
+                    sorted[i].value = max(.zero, totalAmount - running)
+                } else {
+                    var scaled = (sorted[i].value / sum) * totalAmount
+                    var rounded = Decimal()
+                    NSDecimalRound(&rounded, &scaled, 2, .plain)
+                    sorted[i].value = max(.zero, rounded)
+                    running += sorted[i].value
+                }
+            }
+        } else if sum < totalAmount {
+            // Fold tax/unparsed residual into the largest category so total stays exact.
+            sorted[0].value += (totalAmount - sum)
+        }
+
+        return sorted
+            .filter { $0.value > 0 }
+            .map { name, amt in
+                let matched = availableCategories.first { $0.name.lowercased() == name.lowercased() }
+                return TransactionSplit(
+                    categoryID: matched?.id,
+                    categoryName: matched?.name ?? name,
+                    amount: amt
+                )
+            }
+    }
+
+    #if canImport(FoundationModels)
+    @Generable
+    struct AISplitBucket {
+        @Guide(description: "Category name from the allowed list.")
+        let category: String
+        @Guide(description: "Estimated subtotal of items belonging to this category.")
+        let amount: Double
+    }
+
+    @Generable
+    struct AISplitProposal {
+        @Guide(description: "2 to 5 grouped category subtotals extracted from receipt line items.")
+        let splits: [AISplitBucket]
+    }
+
+    private static func suggestSplitsWithAI(rawText: String, categoryNames: [String]) async -> [String: Decimal] {
+        let snippet = AIModelRuntime.safeSnippet(from: rawText, maxFraction: 0.45, floorChars: 1400, ceilingChars: 5000)
+        let allowed = categoryNames.joined(separator: ", ")
+        let session = LanguageModelSession(
+            instructions: """
+            Group receipt line items into 2 to 5 spending categories from this list ONLY: \(allowed).
+            Ignore subtotal, tax, tip, change, and payment lines. Sum item prices per category.
+            """
+        )
+        do {
+            let response = try await session.respond(to: "OCR receipt:\n\(snippet)", generating: AISplitProposal.self)
+            var result: [String: Decimal] = [:]
+            for item in response.content.splits where item.amount > 0 {
+                let lower = item.category.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard let matched = categoryNames.first(where: { $0.lowercased() == lower }) else { continue }
+                var dec = Decimal(item.amount)
+                var rounded = Decimal()
+                NSDecimalRound(&rounded, &dec, 2, .plain)
+                if rounded > 0 {
+                    result[matched, default: .zero] += rounded
+                }
+            }
+            return result
+        } catch {
+            return [:]
+        }
+    }
+    #endif
 }

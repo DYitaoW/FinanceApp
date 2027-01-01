@@ -36,12 +36,16 @@ enum TransactionFilter: String, CaseIterable, Identifiable {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return true }
 
+        let tagNeedle = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+        let matchesTag = !tagNeedle.isEmpty && tx.tags.contains { $0.lowercased().contains(tagNeedle) }
+
         let amountString = NSDecimalNumber(decimal: tx.amount).stringValue.lowercased()
         return tx.cleanMerchant.lowercased().contains(trimmed)
             || tx.rawMerchant.lowercased().contains(trimmed)
             || (tx.category?.name.lowercased().contains(trimmed) ?? false)
             || (tx.note?.lowercased().contains(trimmed) ?? false)
-            || (tx.cardAccount?.shortLabel.lowercased().contains(trimmed) ?? false)
+            || matchesTag
+            || (tx.cardAccount?.shortLabel?.lowercased().contains(trimmed) ?? false)
             || (tx.cardAccount?.displayName.lowercased().contains(trimmed) ?? false)
             || (tx.cardAccount?.trimmedGroupName?.lowercased().contains(trimmed) ?? false)
             || amountString.contains(trimmed)
@@ -52,6 +56,7 @@ enum TransactionFilter: String, CaseIterable, Identifiable {
 struct TransactionFilterBar: View {
     @Binding var selection: TransactionFilter
     @Binding var searchText: String
+    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -63,6 +68,7 @@ struct TransactionFilterBar: View {
                 TextField("Search purchases", text: $searchText)
                     .font(.footnote)
                     .foregroundStyle(AppColor.inkPrimary)
+                    .focused($isSearchFocused)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
 
@@ -83,8 +89,12 @@ struct TransactionFilterBar: View {
             .background(AppColor.surface, in: Capsule())
             .overlay(
                 Capsule()
-                    .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                    .stroke(isSearchFocused ? AppColor.sage.opacity(0.65) : AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
             )
+            .contentShape(Capsule())
+            .onTapGesture {
+                isSearchFocused = true
+            }
 
             Menu {
                 ForEach(TransactionFilter.allCases) { option in

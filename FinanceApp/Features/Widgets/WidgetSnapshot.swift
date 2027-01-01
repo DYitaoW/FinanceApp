@@ -461,11 +461,12 @@ nonisolated enum WidgetSnapshotStore {
 
             if txDate >= period.start && txDate < period.end {
                 spent += amt
-                if let catID = tx.category?.id {
-                    spentByCategoryID[catID, default: .zero] += amt
+                for alloc in tx.categoryAllocations(in: homeCurrency) {
+                    if let catID = alloc.categoryID {
+                        spentByCategoryID[catID, default: .zero] += alloc.amount
+                    }
+                    sliceBuckets[alloc.categoryName, default: .zero] += alloc.amount
                 }
-                let catName = tx.category?.name ?? "Other"
-                sliceBuckets[catName, default: .zero] += amt
                 let day = cal.component(.day, from: txDate)
                 if day >= 1 && day <= todayDay {
                     currentMonthDaily[day - 1] += amt

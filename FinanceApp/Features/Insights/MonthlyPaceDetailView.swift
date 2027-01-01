@@ -6,17 +6,18 @@ import SwiftUI
 /// Shares the persisted `InsightsTimeframePicker` (`Weekly · Monthly · Quarterly · Yearly`),
 /// includes both Cumulative Spend & bucketed Spend charts, pace reference settings, and prior periods.
 struct MonthlyPaceDetailView: View {
+    @Environment(\.modelContext) private var modelContext
     @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
     @AppStorage(AppPreferences.insightsPaceReferenceKey) private var paceReferenceRaw: String = InsightsCalculations.PaceReference.budgetPace.rawValue
     @AppStorage(AppPreferences.insightsTimeframeKey) private var timeframeRaw: String = InsightsCalculations.Timeframe.monthly.rawValue
 
-    @Query(sort: \Transaction.occurredAt, order: .reverse)
-    private var allTransactions: [Transaction]
-
-    @Query private var budgetRules: [BudgetRule]
-
     @State private var periodOffset: Int
     @State private var showingPaceSettings: Bool = false
+    @State private var isLoading: Bool = true
+    @State private var overallBudget: Decimal = .zero
+    @State private var cumulativeSeries: [InsightsCalculations.DailyCumulativePoint] = []
+    @State private var cutoffBucket: Int = 1
+    @State private var historyEntries: [MonthlyHistoryBuilder.MonthEntry] = []
 
     init(initialPeriodOffset: Int = 0) {
         _periodOffset = State(initialValue: min(0, initialPeriodOffset))
@@ -30,50 +31,12 @@ struct MonthlyPaceDetailView: View {
         InsightsCalculations.period(for: timeframe, offset: periodOffset)
     }
 
-    private var monthlyBudget: Decimal {
-        budgetRules.first(where: \.isOverallCap)?.monthlyLimit ?? .zero
-    }
-
-    private var overallBudget: Decimal {
-        InsightsCalculations.periodBudget(monthlyBudget: monthlyBudget, timeframe: timeframe)
-    }
-
     private var paceReference: InsightsCalculations.PaceReference {
         InsightsCalculations.PaceReference(rawValue: paceReferenceRaw) ?? .budgetPace
     }
 
-    private var cumulativeSeries: [InsightsCalculations.DailyCumulativePoint] {
-        InsightsCalculations.cumulativeSeries(
-            transactions: allTransactions,
-            timeframe: timeframe,
-            periodOffset: periodOffset,
-            monthlyBudget: monthlyBudget,
-            homeCurrency: homeCurrency
-        )
-    }
-
-    private var cutoffBucket: Int {
-        InsightsCalculations.currentBucketNumber(
-            timeframe: timeframe,
-            period: activePeriod,
-            bucketCount: cumulativeSeries.count
-        )
-    }
-
-    private var historyEntries: [MonthlyHistoryBuilder.MonthEntry] {
-        if timeframe == .monthly {
-            return MonthlyHistoryBuilder.yearSections(
-                transactions: allTransactions,
-                homeCurrency: homeCurrency,
-                includeCurrentMonth: true
-            )
-            .flatMap(\.months)
-        }
-        return InsightsCalculations.periodHistoryEntries(
-            transactions: allTransactions,
-            timeframe: timeframe,
-            homeCurrency: homeCurrency
-        )
+    private var loadKey: String {
+        "\(timeframeRaw)|\(periodOffset)|\(homeCurrency)|\(paceReferenceRaw)"
     }
 
     var body: some View {
@@ -99,7 +62,12 @@ struct MonthlyPaceDetailView: View {
 
                 InsightsTimeframePicker(selectionRaw: $timeframeRaw)
 
-                VStack(alignment: .leading, spacing: 6) {
+                if isLoading {
+                    SkeletonCard(chartHeight: 190, rows: 0)
+                    SkeletonCard(chartHeight: 140, rows: 0)
+                    SkeletonCard(chartHeight: nil, rows: 3)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
                         sectionTitle("CUMULATIVE SPEND")
                         CumulativeSpendChartCard(
                             points: cumulativeSeries,
@@ -180,8 +148,10 @@ struct MonthlyPaceDetailView: View {
                         }
                     }
                 }
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AppMetrics.screenMargin)
+            .animation(.easeOut(duration: 0.2), value: isLoading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppColor.canvas)
@@ -202,11 +172,65 @@ struct MonthlyPaceDetailView: View {
         .onChange(of: timeframeRaw) { _, _ in
             periodOffset = 0
         }
+        .task(id: loadKey) {
+            await loadData()
+        }
         .sheet(isPresented: $showingPaceSettings) {
             PaceComparisonSheet(selectionRaw: $paceReferenceRaw)
                 .presentationDetents([.height(340)])
                 .presentationDragIndicator(.visible)
         }
+    }
+
+    private func loadData() async {
+        isLoading = true
+        try? await Task.sleep(for: .milliseconds(35))
+        guard !Task.isCancelled else { return }
+
+        let tf = timeframe
+        let period = activePeriod
+        let currency = homeCurrency
+        let offset = periodOffset
+
+        let transactions = (try? modelContext.fetch(FetchDescriptor<Transaction>(sortBy: [SortDescriptor(\.occurredAt, order: .reverse)]))) ?? []
+        let rules = (try? modelContext.fetch(FetchDescriptor<BudgetRule>())) ?? []
+        guard !Task.isCancelled else { return }
+
+        let monthlyBudget = rules.first(where: \.isOverallCap)?.monthlyLimit ?? .zero
+        let resolvedBudget = InsightsCalculations.periodBudget(monthlyBudget: monthlyBudget, timeframe: tf)
+        let series = InsightsCalculations.cumulativeSeries(
+            transactions: transactions,
+            timeframe: tf,
+            periodOffset: offset,
+            monthlyBudget: monthlyBudget,
+            homeCurrency: currency
+        )
+        let cutoff = InsightsCalculations.currentBucketNumber(
+            timeframe: tf,
+            period: period,
+            bucketCount: series.count
+        )
+        let entries: [MonthlyHistoryBuilder.MonthEntry]
+        if tf == .monthly {
+            entries = MonthlyHistoryBuilder.yearSections(
+                transactions: transactions,
+                homeCurrency: currency,
+                includeCurrentMonth: true
+            )
+            .flatMap(\.months)
+        } else {
+            entries = InsightsCalculations.periodHistoryEntries(
+                transactions: transactions,
+                timeframe: tf,
+                homeCurrency: currency
+            )
+        }
+
+        overallBudget = resolvedBudget
+        cumulativeSeries = series
+        cutoffBucket = cutoff
+        historyEntries = entries
+        isLoading = false
     }
 
     private func periodRowLabel(for entry: MonthlyHistoryBuilder.MonthEntry) -> String {

@@ -29,12 +29,27 @@ struct AddGoalSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                HStack {
+                HStack(spacing: 10) {
                     Text("New Goal")
                         .font(.appScreenTitle)
                         .foregroundStyle(AppColor.inkPrimary)
 
                     Spacer()
+
+                    if focusedField != nil {
+                        Button("Done") {
+                            focusedField = nil
+                            #if canImport(UIKit)
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            #endif
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(AppColor.sage)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(AppColor.sageTint, in: Capsule())
+                        .buttonStyle(.plain)
+                    }
 
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
@@ -117,19 +132,6 @@ struct AddGoalSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(AppColor.canvas.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") {
-                        focusedField = nil
-                        #if canImport(UIKit)
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        #endif
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(AppColor.sage)
-                }
-            }
         }
         .presentationBackground(AppColor.canvas)
         .presentationDetents([.height(260)])

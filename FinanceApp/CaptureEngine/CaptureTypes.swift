@@ -97,6 +97,7 @@ nonisolated enum AppPreferences {
     static let paydayFrequencyKey = "app.preferences.paydayFrequency"
     static let paydayAnchorDateKey = "app.preferences.paydayAnchorDate"
     static let paydayBudgetAmountKey = "app.preferences.paydayBudgetAmount"
+    static let monthlyIncomeAmountKey = "app.preferences.monthlyIncomeAmount"
     static let pinnedCategoryIDsKey = "app.preferences.pinnedCategoryIDs"
     static let pacingEnabledKey = "app.preferences.pacingEnabled"
     static let pacingModeKey = "app.preferences.pacingMode"
@@ -110,7 +111,32 @@ nonisolated enum AppPreferences {
     static let faceIDEnabledKey = "app.preferences.faceIDEnabled"
     static let hideWidgetAmountsKey = "app.preferences.hideWidgetAmounts"
     static let homeHeroDisplayModeKey = "app.preferences.homeHeroDisplayMode"
+    static let introAnimationEnabledKey = "app.preferences.introAnimationEnabled"
     static let cardTrackingEnabledKey = "app.preferences.cardTrackingEnabled"
+    static let customTagsKey = "app.preferences.customTags"
+
+    // Local Alerts & Reminders
+    static let alertsEnabledKey = "app.preferences.alerts.enabled"
+    static let alertBudgetThresholdEnabledKey = "app.preferences.alerts.budgetThresholdEnabled"
+    static let alertBudgetThresholdPercentKey = "app.preferences.alerts.budgetThresholdPercent"
+    static let alertCategoryThresholdEnabledKey = "app.preferences.alerts.categoryThresholdEnabled"
+    static let alertCategoryThresholdPercentKey = "app.preferences.alerts.categoryThresholdPercent"
+    static let alertSpendAmountEnabledKey = "app.preferences.alerts.spendAmountEnabled"
+    static let alertSpendAmountValueKey = "app.preferences.alerts.spendAmountValue"
+    static let alertBillReminderEnabledKey = "app.preferences.alerts.billReminderEnabled"
+    static let alertBillReminderDaysKey = "app.preferences.alerts.billReminderDays"
+    static let alertStreakEnabledKey = "app.preferences.alerts.streakEnabled"
+    static let alertStreakDaysKey = "app.preferences.alerts.streakDays"
+    static let alertStreakLowSpendCapKey = "app.preferences.alerts.streakLowSpendCap"
+    static let alertWeeklyRecapEnabledKey = "app.preferences.alerts.weeklyRecapEnabled"
+    static let alertFiredKeysKey = "app.preferences.alerts.firedKeys"
+
+    static var isIntroAnimationEnabled: Bool {
+        if UserDefaults.standard.object(forKey: introAnimationEnabledKey) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: introAnimationEnabledKey)
+    }
 
     static var isCardTrackingEnabled: Bool {
         UserDefaults.standard.bool(forKey: cardTrackingEnabledKey)

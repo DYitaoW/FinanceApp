@@ -10,15 +10,47 @@ import FoundationModels
 /// model via Private Cloud Compute), which we do **not** call silently because it sends prompts
 /// off-device and consumes user PCC quota.
 nonisolated enum AIModelRuntime {
+    private static let availabilityLock = NSLock()
+    private nonisolated(unsafe) static var cachedAvailability: Bool?
+
     static var isAvailable: Bool {
         #if canImport(FoundationModels)
         if case .available = SystemLanguageModel.default.availability {
+            updateMemoryCacheOnly(true)
             return true
         }
+        updateMemoryCacheOnly(false)
         return false
         #else
         return false
         #endif
+    }
+
+    /// Fast, non-blocking cached availability check safe to read inside SwiftUI `body` / `Menu`.
+    /// Never writes to `UserDefaults` (avoiding SwiftUI `@AppStorage` invalidation loops).
+    static var cachedIsAvailable: Bool {
+        availabilityLock.lock()
+        let existing = cachedAvailability
+        availabilityLock.unlock()
+        if let existing { return existing }
+        return (UserDefaults.standard.object(forKey: "app.cache.aiAvailable") as? Bool) ?? false
+    }
+
+    @discardableResult
+    static func refreshAvailabilityCache() -> Bool {
+        let live = isAvailable
+        let key = "app.cache.aiAvailable"
+        let prev = UserDefaults.standard.object(forKey: key) as? Bool
+        if prev != live {
+            UserDefaults.standard.set(live, forKey: key)
+        }
+        return live
+    }
+
+    private static func updateMemoryCacheOnly(_ value: Bool) {
+        availabilityLock.lock()
+        cachedAvailability = value
+        availabilityLock.unlock()
     }
 
     static var availabilityDescription: String {

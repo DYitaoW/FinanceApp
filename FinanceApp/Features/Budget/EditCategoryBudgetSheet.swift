@@ -68,6 +68,17 @@ struct EditCategoryBudgetSheet: View {
                             .background(AppColor.inset, in: Capsule())
                     }
                     Spacer()
+                    if isLimitFocused {
+                        Button("Done") {
+                            isLimitFocused = false
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(AppColor.sage)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(AppColor.sageTint, in: Capsule())
+                        .buttonStyle(.plain)
+                    }
                     Button {
                         dismiss()
                     } label: {
@@ -281,16 +292,6 @@ struct EditCategoryBudgetSheet: View {
                 isUnlimited = rule.monthlyLimit <= 0
                 rollover = rule.rolloverEnabled
                 showPacingTick = rule.showPacingTick
-            }
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") {
-                        isLimitFocused = false
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(AppColor.sage)
-                }
             }
         }
         .presentationBackground(AppColor.surface)

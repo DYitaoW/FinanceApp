@@ -82,6 +82,7 @@ enum AppSummaryCache {
                 bumpVersion()
                 if shouldRefreshWidgets, let container = observedContainer {
                     WidgetSnapshotStore.buildAndSave(container: container)
+                    LocalAlertManager.scheduleEvaluation(container: container)
                 }
             }
         }

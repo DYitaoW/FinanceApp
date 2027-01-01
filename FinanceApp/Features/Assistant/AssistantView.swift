@@ -21,8 +21,9 @@ struct AssistantView: View {
     @State private var activeThreadID: UUID?
     @State private var messages: [AssistantChatMessage] = []
     @State private var threadSummary: String?
-    @State private var inputText: String = ""
     @State private var isThinking: Bool = false
+    @State private var isInputActive: Bool = false
+    @State private var isAIAvailable: Bool = AIModelRuntime.cachedIsAvailable
     @State private var showingHistory: Bool = false
     @State private var showingMemory: Bool = false
     @State private var activeDestination: AssistantDestination?
@@ -35,11 +36,13 @@ struct AssistantView: View {
     )
     @State private var mascotMood: KandyBotView.Mood = .idle
     @State private var moodResetTask: Task<Void, Never>?
+    @State private var typingMoodTask: Task<Void, Never>?
     @State private var memoryTask: Task<Void, Never>?
     @State private var thinkingPhraseIndex: Int = 0
     @State private var thinkingRotationTask: Task<Void, Never>?
     @State private var memoryToast: String?
-    @FocusState private var isInputFocused: Bool
+    @State private var clearInputTrigger: Int = 0
+    @State private var dismissKeyboardTrigger: Int = 0
 
     private var currentThinkingPhrase: String {
         let phrases = AssistantPersonality.thinkingPhrases
@@ -59,7 +62,7 @@ struct AssistantView: View {
     }
 
     private var canRunAI: Bool {
-        aiFeaturesEnabled && AIModelRuntime.isAvailable
+        aiFeaturesEnabled && isAIAvailable
     }
 
     var body: some View {
@@ -153,7 +156,24 @@ struct AssistantView: View {
 
             Divider().overlay(AppColor.hairline)
 
-            inputBar
+            AssistantInputBar(
+                canRunAI: canRunAI,
+                isThinking: isThinking,
+                clearTrigger: clearInputTrigger,
+                dismissTrigger: dismissKeyboardTrigger,
+                onSend: { text in send(text) },
+                onScanCamera: {
+                    dismissKeyboardTrigger &+= 1
+                    showCamera = true
+                },
+                onPickPhoto: {
+                    dismissKeyboardTrigger &+= 1
+                    showPhotoPicker = true
+                },
+                onTypingChanged: { typing in
+                    handleTypingChanged(typing)
+                }
+            )
         }
         .background(AppColor.canvas)
         .navigationTitle("")
@@ -165,7 +185,7 @@ struct AssistantView: View {
                 KandyBotView(mood: mascotMood, size: 38) {
                     // One-shot moods (`.quip`) return cleanly to the current resting expression.
                     if !isThinking {
-                        mascotMood = (isInputFocused || !inputText.isEmpty) ? .listening : restingMood()
+                        mascotMood = isInputActive ? .listening : restingMood()
                     }
                 }
                 .onTapGesture {
@@ -187,12 +207,12 @@ struct AssistantView: View {
                     .disabled(messages.isEmpty || isThinking)
 
                     Button("Chat History", systemImage: "clock.arrow.circlepath") {
-                        isInputFocused = false
+                        dismissKeyboardTrigger &+= 1
                         showingHistory = true
                     }
 
                     Button("Kandy Memory", systemImage: "brain.head.profile") {
-                        isInputFocused = false
+                        dismissKeyboardTrigger &+= 1
                         showingMemory = true
                     }
                 } label: {
@@ -225,21 +245,21 @@ struct AssistantView: View {
                 MerchantInsightView(merchantName: name, symbolName: "storefront")
             }
         }
-        .onAppear {
+        .task {
+            let liveAI = AIModelRuntime.refreshAvailabilityCache()
+            if liveAI != isAIAvailable {
+                isAIAvailable = liveAI
+            }
             if let initialThreadID, activeThreadID == nil {
                 loadThread(id: initialThreadID)
             }
             refreshGreetingQuip()
         }
-        .onChange(of: isInputFocused) { _, focused in
-            updateTypingMood(isTyping: focused || !inputText.isEmpty)
-        }
-        .onChange(of: inputText) { _, newValue in
-            updateTypingMood(isTyping: isInputFocused || !newValue.isEmpty)
-        }
         .onDisappear {
             stopThinkingRotation()
             moodResetTask?.cancel()
+            typingMoodTask?.cancel()
+            typingMoodTask = nil
             memoryTask?.cancel()
             memoryTask = nil
             engine.releaseSession()
@@ -337,81 +357,6 @@ struct AssistantView: View {
         }
     }
 
-    // MARK: - Lightweight Input Bar (instant keyboard response)
-
-    private var inputBar: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 8) {
-                Menu {
-                    if DocumentCameraView.isSupported {
-                        Button("Scan Paper Receipt", systemImage: "camera.viewfinder") {
-                            isInputFocused = false
-                            showCamera = true
-                        }
-                    }
-                    Button("Choose Screenshot or Photo", systemImage: "photo.on.rectangle.angled") {
-                        isInputFocused = false
-                        showPhotoPicker = true
-                    }
-                } label: {
-                    Image(systemName: "camera.viewfinder")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(AppColor.inkPrimary)
-                        .frame(width: 38, height: 38)
-                        .background(AppColor.surface, in: Circle())
-                        .overlay(Circle().stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth))
-                }
-                .disabled(isThinking)
-                .accessibilityLabel("Scan receipt or screenshot")
-
-                TextField(canRunAI ? "Ask Kandy anything…" : "AI unavailable", text: $inputText, axis: .vertical)
-                    .font(.body)
-                    .lineLimit(1...4)
-                    .focused($isInputFocused)
-                    .disabled(!canRunAI)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(AppColor.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
-                    )
-                    .submitLabel(.send)
-                    .onSubmit {
-                        send(inputText)
-                    }
-
-                Button {
-                    send(inputText)
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(canSend ? AppColor.sage : AppColor.inkTertiary.opacity(0.4), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .accessibilityLabel("Send message")
-            }
-
-            Text("Responses may be inaccurate. Always double-check your numbers.")
-                .font(.system(size: 10.5))
-                .foregroundStyle(AppColor.inkTertiary)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .padding(.horizontal, 4)
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 9)
-        .padding(.bottom, 6)
-        .background(AppColor.canvas)
-    }
-
-    private var canSend: Bool {
-        canRunAI && !isThinking && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
     // MARK: - On-Demand SwiftData Loading
 
     private func buildLiveSnapshot() -> AssistantDataSnapshot {
@@ -455,8 +400,8 @@ struct AssistantView: View {
 
         memoryTask?.cancel()
         memoryTask = nil
-        inputText = ""
-        isInputFocused = false
+        clearInputTrigger &+= 1
+        dismissKeyboardTrigger &+= 1
 
         let priorHistory = messages
         let priorSummary = threadSummary
@@ -564,11 +509,21 @@ struct AssistantView: View {
         return (hour >= 22 || hour < 5) ? .sleepy : .idle
     }
 
-    private func updateTypingMood(isTyping: Bool) {
+    private func handleTypingChanged(_ isTyping: Bool) {
+        isInputActive = isTyping
         guard !isThinking, canRunAI else { return }
+        typingMoodTask?.cancel()
         if isTyping {
-            moodResetTask?.cancel()
-            mascotMood = .listening
+            // Defer Lottie mood switch until after the keyboard animation finishes
+            // so opening the text box never stalls on a nav bar/animation swap.
+            typingMoodTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, !isThinking, isInputActive else { return }
+                moodResetTask?.cancel()
+                if mascotMood != .listening {
+                    mascotMood = .listening
+                }
+            }
         } else if mascotMood == .listening {
             mascotMood = restingMood()
         }
@@ -613,7 +568,7 @@ struct AssistantView: View {
         moodResetTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(duration))
             guard !Task.isCancelled, !isThinking else { return }
-            mascotMood = (isInputFocused || !inputText.isEmpty) ? .listening : restingMood()
+            mascotMood = isInputActive ? .listening : restingMood()
         }
     }
 
@@ -725,7 +680,7 @@ struct AssistantView: View {
         activeThreadID = nil
         messages = []
         threadSummary = nil
-        inputText = ""
+        clearInputTrigger &+= 1
     }
 
     private func persistThread() {

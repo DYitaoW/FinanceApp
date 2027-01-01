@@ -18,6 +18,7 @@ struct BudgetSettingsSheet: View {
     @AppStorage(AppPreferences.paydayFrequencyKey) private var paydayFrequencyRaw: String = PaydayFrequency.biweekly.rawValue
     @AppStorage(AppPreferences.paydayAnchorDateKey) private var paydayAnchorTimestamp: Double = Date().timeIntervalSince1970
     @AppStorage(AppPreferences.paydayBudgetAmountKey) private var paydayBudgetRaw: String = ""
+    @AppStorage(AppPreferences.monthlyIncomeAmountKey) private var monthlyIncomeRaw: String = ""
     @AppStorage(AppPreferences.surplusAutoSaveEnabledKey) private var surplusAutoSaveEnabled: Bool = false
     @AppStorage(AppPreferences.surplusGoalAmountKey) private var surplusGoalRaw: String = ""
     @AppStorage(AppPreferences.homeHeroDisplayModeKey) private var heroDisplayMode: String = "remaining"
@@ -27,11 +28,13 @@ struct BudgetSettingsSheet: View {
     private enum Field: Hashable {
         case cap
         case paydayBudget
+        case monthlyIncome
     }
 
     @State private var cap: Decimal = .zero
     @State private var capText: String = ""
     @State private var paydayBudgetText: String = ""
+    @State private var monthlyIncomeText: String = ""
     @State private var editingBillsRule: BudgetRule?
     @State private var showingSurplusSplit: Bool = false
     @FocusState private var focusedField: Field?
@@ -89,12 +92,27 @@ struct BudgetSettingsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack {
+                    HStack(spacing: 10) {
                         Text("Budget Settings")
                             .font(.appScreenTitle)
                             .foregroundStyle(AppColor.inkPrimary)
 
                         Spacer()
+
+                        if focusedField != nil {
+                            Button("Done") {
+                                focusedField = nil
+                                #if canImport(UIKit)
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                                #endif
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(AppColor.sage)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(AppColor.sageTint, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
 
                         Button { dismiss() } label: {
                             Image(systemName: "xmark")
@@ -196,6 +214,36 @@ struct BudgetSettingsSheet: View {
                             .foregroundStyle(AppColor.inkTertiary)
                             .padding(.horizontal, 4)
                     }
+
+                    // Monthly Income (used for Insights Cash-Flow Sankey breakdown)
+                    HStack(spacing: 8) {
+                        Text("Monthly income")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(AppColor.inkSecondary)
+                        Spacer()
+                        Text(BudgetCalculations.currencySymbol(for: homeCurrency))
+                            .font(.footnote)
+                            .foregroundStyle(AppColor.inkTertiary)
+                        TextField("Optional", text: $monthlyIncomeText)
+                            .keyboardType(.decimalPad)
+                            .font(.footnote.weight(.semibold))
+                            .monospacedDigit()
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(AppColor.inkPrimary)
+                            .focused($focusedField, equals: .monthlyIncome)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .frame(minWidth: 90)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 46)
+                    .background(AppColor.surface, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                            .stroke(AppColor.hairline, lineWidth: AppMetrics.hairlineWidth)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                    .onTapGesture { focusedField = .monthlyIncome }
                 }
 
                 // Pacing Card
@@ -394,22 +442,10 @@ struct BudgetSettingsSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(AppColor.canvas.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") {
-                        focusedField = nil
-                        #if canImport(UIKit)
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        #endif
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(AppColor.sage)
-                }
-            }
             .onAppear {
                 setCap(overallRule?.monthlyLimit ?? .zero)
                 paydayBudgetText = paydayBudgetRaw
+                monthlyIncomeText = monthlyIncomeRaw
                 // Respect legacy paydayEnabled toggle if pacingMode has not yet been customized.
                 if paydayEnabled && UserDefaults.standard.string(forKey: AppPreferences.pacingModeKey) == nil {
                     pacingModeRaw = PacingMode.payday.rawValue
@@ -458,6 +494,11 @@ struct BudgetSettingsSheet: View {
             paydayBudgetRaw = NSDecimalNumber(decimal: parsed).stringValue
         } else {
             paydayBudgetRaw = ""
+        }
+        if let parsedIncome = DecimalParser.parseExactDecimal(monthlyIncomeText), parsedIncome > 0 {
+            monthlyIncomeRaw = NSDecimalNumber(decimal: parsedIncome).stringValue
+        } else {
+            monthlyIncomeRaw = ""
         }
         BudgetCalculations.reconcileOtherBudget(overallCap: finalCap, rules: budgetRules)
         try? modelContext.save()

@@ -69,23 +69,12 @@ struct ReviewInboxView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppColor.canvas)
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             let coordinator = IngestionCoordinator(modelContainer: modelContext.container)
             _ = try? await coordinator.cleanupOrphanedReviewItems()
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") {
-                    #if canImport(UIKit)
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    #endif
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(AppColor.sage)
-            }
         }
     }
 

@@ -10,7 +10,9 @@ struct SettingsView: View {
     @AppStorage(AppPreferences.faceIDEnabledKey) private var faceIDEnabled: Bool = false
     @AppStorage(AppPreferences.aiFeaturesEnabledKey) private var aiFeaturesEnabled: Bool = true
     @AppStorage(AppPreferences.homeHeroDisplayModeKey) private var heroDisplayMode: String = "remaining"
+    @AppStorage(AppPreferences.introAnimationEnabledKey) private var introAnimationEnabled: Bool = true
     @AppStorage(AppPreferences.cardTrackingEnabledKey) private var cardTrackingEnabled: Bool = false
+    @AppStorage(AppPreferences.alertsEnabledKey) private var alertsEnabled: Bool = false
 
     @State private var eventCount: Int = 0
     @State private var merchantAliasCount: Int = 0
@@ -114,33 +116,52 @@ struct SettingsView: View {
                         statusMessage: $statusMessage
                     )
 
-                    // Home Display Preference
-                    settingsSection("HOME DISPLAY") {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(AppColor.inset)
-                                    .frame(width: 36, height: 36)
-                                Image(systemName: "chart.bar")
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(AppColor.sage)
+                    // Display Preferences
+                    settingsSection("DISPLAY") {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(AppColor.inset)
+                                        .frame(width: 36, height: 36)
+                                    Image(systemName: "chart.bar")
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle(AppColor.sage)
+                                }
+
+                                Text("Hero amount")
+                                    .font(.appMerchant)
+                                    .foregroundStyle(AppColor.inkPrimary)
+
+                                Spacer(minLength: 8)
+
+                                Picker("Hero amount", selection: $heroDisplayMode) {
+                                    Text("Remaining").tag("remaining")
+                                    Text("Spent").tag("spent")
+                                }
+                                .pickerStyle(.segmented)
+                                .frame(width: 170)
                             }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
 
-                            Text("Hero amount")
-                                .font(.appMerchant)
-                                .foregroundStyle(AppColor.inkPrimary)
+                            Divider().overlay(AppColor.hairline).padding(.leading, 62)
 
-                            Spacer(minLength: 8)
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(AppColor.inset)
+                                        .frame(width: 36, height: 36)
+                                    Image(systemName: "play.rectangle")
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle(introAnimationEnabled ? AppColor.sage : AppColor.inkTertiary)
+                                }
 
-                            Picker("Hero amount", selection: $heroDisplayMode) {
-                                Text("Remaining").tag("remaining")
-                                Text("Spent").tag("spent")
+                                AppToggleRow(title: "Intro animation", isOn: $introAnimationEnabled)
                             }
-                            .pickerStyle(.segmented)
-                            .frame(width: 170)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
                     }
 
                     // Apple Intelligence Section
@@ -153,17 +174,17 @@ struct SettingsView: View {
                                         .frame(width: 36, height: 36)
                                     Image(systemName: "sparkles")
                                         .font(.footnote.weight(.medium))
-                                        .foregroundStyle((aiFeaturesEnabled && FoundationModelCategorizer.isAvailable) ? AppColor.sage : AppColor.inkTertiary)
+                                        .foregroundStyle((aiFeaturesEnabled && AIModelRuntime.cachedIsAvailable) ? AppColor.sage : AppColor.inkTertiary)
                                 }
 
                                 AppToggleRow(title: "AI features", isOn: $aiFeaturesEnabled)
-                                    .disabled(!FoundationModelCategorizer.isAvailable)
-                                    .opacity(FoundationModelCategorizer.isAvailable ? 1.0 : 0.5)
+                                    .disabled(!AIModelRuntime.cachedIsAvailable)
+                                    .opacity(AIModelRuntime.cachedIsAvailable ? 1.0 : 0.5)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
 
-                            if !FoundationModelCategorizer.isAvailable {
+                            if !AIModelRuntime.cachedIsAvailable {
                                 Text("Apple Intelligence unavailable on this device.")
                                     .font(.caption2)
                                     .foregroundStyle(AppColor.inkTertiary)
@@ -190,6 +211,21 @@ struct SettingsView: View {
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
+
+                            Divider().overlay(AppColor.hairline).padding(.leading, 62)
+
+                            NavigationLink {
+                                AlertsSettingsView()
+                            } label: {
+                                settingsRow(
+                                    icon: "bell.badge",
+                                    title: "Alerts & Reminders",
+                                    subtitle: "Budgets, bills, streaks & recaps",
+                                    trailing: alertsEnabled ? "On" : "Off",
+                                    tint: alertsEnabled ? AppColor.sage : AppColor.inkPrimary
+                                )
+                            }
+                            .buttonStyle(.plain)
 
                             Divider().overlay(AppColor.hairline).padding(.leading, 62)
 

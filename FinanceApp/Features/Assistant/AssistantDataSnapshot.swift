@@ -280,6 +280,40 @@ nonisolated struct AssistantDataSnapshot: Sendable {
             }
         }
 
+        // Support full or abbreviated month names (e.g., "november", "nov", "december_2026", "last_november").
+        let monthLookup: [(tokens: [String], month: Int)] = [
+            (["january", "jan"], 1), (["february", "feb"], 2), (["march", "mar"], 3),
+            (["april", "apr"], 4), (["may"], 5), (["june", "jun"], 6),
+            (["july", "jul"], 7), (["august", "aug"], 8), (["september", "sept", "sep"], 9),
+            (["october", "oct"], 10), (["november", "nov"], 11), (["december", "dec"], 12)
+        ]
+        let keyParts = key.split(separator: "_").map(String.init)
+        if let matched = monthLookup.first(where: { entry in
+            entry.tokens.contains(where: { token in keyParts.contains(token) || key == token })
+        }) {
+            let currentYear = cal.component(.year, from: now)
+            let currentMonth = cal.component(.month, from: now)
+            let explicitYear = keyParts.compactMap { Int($0) }.first(where: { (2000...2100).contains($0) })
+            let targetYear: Int
+            if let explicitYear {
+                targetYear = explicitYear
+            } else if matched.month > currentMonth {
+                targetYear = currentYear - 1
+            } else {
+                targetYear = currentYear
+            }
+            if let start = cal.date(from: DateComponents(year: targetYear, month: matched.month, day: 1)),
+               let end = cal.date(byAdding: .month, value: 1, to: start) {
+                let isCurrent = cal.isDate(start, equalTo: now, toGranularity: .month)
+                let label = start.formatted(.dateTime.month(.wide).year())
+                let days = isCurrent
+                    ? max(1, cal.component(.day, from: now))
+                    : (cal.range(of: .day, in: .month, for: start)?.count ?? 30)
+                let daysLeft = isCurrent ? cal.range(of: .day, in: .month, for: start).map { max(1, $0.count - days + 1) } : nil
+                return DateRange(start: start, end: end, label: label, isCurrentMonth: isCurrent, daysElapsed: days, daysRemainingInMonth: daysLeft)
+            }
+        }
+
         let p = BudgetCalculations.currentCalendarPeriod(monthOffset: 0, now: now, calendar: cal)
         let day = max(1, cal.component(.day, from: now))
         return DateRange(start: p.start, end: p.end, label: p.label, isCurrentMonth: true, daysElapsed: day, daysRemainingInMonth: p.daysRemaining)

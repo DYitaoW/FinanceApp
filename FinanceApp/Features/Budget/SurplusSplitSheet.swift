@@ -61,12 +61,24 @@ struct SurplusSplitSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
+                HStack(spacing: 10) {
                     Text("Month-End Surplus")
                         .font(.appScreenTitle)
                         .foregroundStyle(AppColor.inkPrimary)
 
                     Spacer()
+
+                    if isGoalFocused {
+                        Button("Done") {
+                            isGoalFocused = false
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(AppColor.sage)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(AppColor.sageTint, in: Capsule())
+                        .buttonStyle(.plain)
+                    }
 
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
@@ -246,16 +258,6 @@ struct SurplusSplitSheet: View {
                     loaded[goal.id] = goal.surplusSharePercent
                 }
                 shares = loaded
-            }
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") {
-                        isGoalFocused = false
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(AppColor.sage)
-                }
             }
             .onChange(of: isEnabled) { _, newValue in
                 if newValue && totalPercent == 0 && eligibleGoals.count == 1, let only = eligibleGoals.first {

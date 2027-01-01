@@ -28,15 +28,19 @@ struct CategoryTransactionsView: View {
                 return false
             }
             if let category {
-                return tx.category?.id == category.id
+                return tx.matchesCategory(id: category.id)
             }
-            return tx.category == nil
+            return !tx.isSplit && tx.category == nil
         }
     }
 
     private var spentTotal: Decimal {
         matchingTransactions.reduce(Decimal.zero) { partial, tx in
-            guard tx.isCountedInSpending, let amt = tx.signedSpendingAmount(in: homeCurrency) else {
+            guard tx.isCountedInSpending else { return partial }
+            if let category {
+                return partial + tx.amountForCategory(id: category.id, in: homeCurrency)
+            }
+            guard let amt = tx.signedSpendingAmount(in: homeCurrency) else {
                 return partial
             }
             return partial + amt

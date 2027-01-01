@@ -29,6 +29,7 @@ struct LedgerView: View {
     @State private var loadedDataVersion: Int = -1
     @State private var loadedMonthKey: String = ""
     @State private var refreshNonce: Int = 0
+    @State private var isAIAvailable: Bool = AIModelRuntime.cachedIsAvailable
 
     private enum LedgerDestination: Hashable {
         case importStatement
@@ -37,7 +38,7 @@ struct LedgerView: View {
     }
 
     private var showAssistantMenuItem: Bool {
-        aiFeaturesEnabled && FoundationModelCategorizer.isAvailable
+        aiFeaturesEnabled && isAIAvailable
     }
 
     init(focusedDay: Binding<Date?> = .constant(nil)) {
@@ -184,6 +185,12 @@ struct LedgerView: View {
                     handleFocusedDay(scrollProxy: scrollProxy)
                 }
                 .task(id: fetchKey) {
+                    Task.detached(priority: .utility) {
+                        let liveAI = AIModelRuntime.refreshAvailabilityCache()
+                        await MainActor.run {
+                            if liveAI != isAIAvailable { isAIAvailable = liveAI }
+                        }
+                    }
                     loadMonthTransactions()
                 }
                 .onChange(of: filterKey) { _, _ in
@@ -279,6 +286,7 @@ struct LedgerView: View {
             } label: {
                 TabHeaderIcon(systemName: "slider.horizontal.3")
             }
+            .menuOrder(.fixed)
             .accessibilityLabel("Transactions controls and settings")
         }
     }

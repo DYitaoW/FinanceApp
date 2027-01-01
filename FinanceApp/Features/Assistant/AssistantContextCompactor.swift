@@ -94,20 +94,21 @@ nonisolated enum AssistantContextCompactor {
             )
         }
 
-        // Reserve up to 22% of history budget for pinned thread memory.
+        // Reserve up to 36% of history budget for pinned thread memory.
         var remainingTokens = budgetTokens
         var finalMemory = ""
         if !memoryBlock.isEmpty {
             let memTokens = await AIModelRuntime.exactTokenCount(for: memoryBlock) + 8
-            if memTokens <= max(70, Int(Double(budgetTokens) * 0.28)) {
+            if memTokens <= max(80, Int(Double(budgetTokens) * 0.36)) {
                 finalMemory = memoryBlock
                 remainingTokens -= memTokens
             }
         }
 
-        // 3. Always prioritize the 2 most recent non-filler turns, then rank earlier turns by relevance.
+        // 3. Always prioritize the 6 most recent non-filler messages (last 3 full exchanges),
+        // then rank earlier turns by relevance.
         let queryTokens = significantTokens(from: currentPrompt)
-        let recentCount = min(2, filtered.count)
+        let recentCount = min(6, filtered.count)
         let recentSlice = Array(filtered.suffix(recentCount))
         let olderSlice = Array(filtered.dropLast(recentCount))
 
@@ -203,6 +204,10 @@ nonisolated enum AssistantContextCompactor {
         return ""
     }
 
+    static func latestUserPrompt(in history: [AssistantChatMessage]) -> String? {
+        history.reversed().first(where: { $0.role == .user && !isLowValueTurn($0) })?.text
+    }
+
     static func compactLine(for msg: AssistantChatMessage, maxChars: Int) -> String {
         let speaker = msg.role == .user ? "U" : "A"
         var body = msg.text
@@ -236,7 +241,8 @@ nonisolated enum AssistantContextCompactor {
     static func compactCardSummary(_ card: AssistantResultCard) -> String? {
         switch card {
         case .spendingSummary(let d):
-            return "\(d.title) \(d.periodLabel): net \(BudgetCalculations.compactCurrency(d.netSpent, code: d.currencyCode)), \(d.transactionCount) txs"
+            let avgText = d.dailyAverage.map { ", avg \(BudgetCalculations.compactCurrency($0, code: d.currencyCode))/day" } ?? ""
+            return "\(d.title) \(d.periodLabel): net \(BudgetCalculations.compactCurrency(d.netSpent, code: d.currencyCode))\(avgText), \(d.transactionCount) transactions"
         case .comparison(let d):
             let pct = d.percentChange.map { String(format: " (%.0f%%)", abs($0)) } ?? ""
             return "\(d.title): \(d.currentLabel) \(BudgetCalculations.compactCurrency(d.currentAmount, code: d.currencyCode)) vs \(d.previousLabel) \(BudgetCalculations.compactCurrency(d.previousAmount, code: d.currencyCode))\(pct)"

@@ -130,9 +130,9 @@ struct CardBreakdownCard: View {
 #Preview("Light") {
     CardBreakdownCard(
         rows: [
-            .init(id: UUID(), name: "Sapphire ••4821", subtitle: "Credit · ••4821", symbolName: "creditcard", spent: 1240, purchaseCount: 28, share: 0.62, isUnassigned: false),
-            .init(id: UUID(), name: "Gold ••1094", subtitle: "Credit · ••1094", symbolName: "creditcard", spent: 640, purchaseCount: 16, share: 0.32, isUnassigned: false),
-            .init(id: nil, name: "Unassigned", subtitle: "Cash or no card detected", symbolName: "questionmark.circle", spent: 120, purchaseCount: 4, share: 0.06, isUnassigned: true)
+            .init(id: UUID(), name: "Sapphire", subtitle: "Credit", symbolName: "creditcard", spent: 1240, purchaseCount: 28, share: 0.62, isUnassigned: false),
+            .init(id: UUID(), name: "Gold", subtitle: "Credit", symbolName: "creditcard", spent: 640, purchaseCount: 16, share: 0.32, isUnassigned: false),
+            .init(id: nil, name: "Unassigned", subtitle: "No info detected", symbolName: "questionmark.circle", spent: 120, purchaseCount: 4, share: 0.06, isUnassigned: true)
         ],
         cards: [],
         homeCurrency: "USD"
@@ -145,8 +145,8 @@ struct CardBreakdownCard: View {
 #Preview("Warm Dark") {
     CardBreakdownCard(
         rows: [
-            .init(id: UUID(), name: "Sapphire ••4821", subtitle: "Credit · ••4821", symbolName: "creditcard", spent: 1240, purchaseCount: 28, share: 0.62, isUnassigned: false),
-            .init(id: nil, name: "Unassigned", subtitle: "Cash or no card detected", symbolName: "questionmark.circle", spent: 120, purchaseCount: 4, share: 0.06, isUnassigned: true)
+            .init(id: UUID(), name: "Sapphire", subtitle: "Credit", symbolName: "creditcard", spent: 1240, purchaseCount: 28, share: 0.62, isUnassigned: false),
+            .init(id: nil, name: "Unassigned", subtitle: "No info detected", symbolName: "questionmark.circle", spent: 120, purchaseCount: 4, share: 0.06, isUnassigned: true)
         ],
         cards: [],
         homeCurrency: "USD"

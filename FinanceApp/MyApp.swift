@@ -9,7 +9,7 @@ struct MyApp: App {
     @AppStorage(AppPreferences.faceIDEnabledKey) private var faceIDEnabled: Bool = false
     @State private var lockManager = AppLockManager()
     @State private var didInitialLockCheck: Bool = false
-    @State private var showIntro: Bool = true
+    @State private var showIntro: Bool = AppPreferences.isIntroAnimationEnabled
     @State private var isInitialLoadReady: Bool = false
     @State private var lastMaintenanceAt: Date = .distantPast
     private let container = PersistenceController.shared.container

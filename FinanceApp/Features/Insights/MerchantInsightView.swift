@@ -209,6 +209,18 @@ struct MerchantInsightView: View {
                     )
                 }
 
+                // Smart Habit Insights (day-of-week distribution & annual savings estimate)
+                if !purchaseTransactions.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        sectionTitle("HABIT INSIGHTS")
+                        MerchantHabitCard(
+                            transactions: purchaseTransactions,
+                            averageTicket: averageTicket,
+                            homeCurrency: homeCurrency
+                        )
+                    }
+                }
+
                 // Quick Category Rule Card
                 if !categories.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {

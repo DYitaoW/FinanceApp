@@ -231,11 +231,10 @@ enum CardAccountDetector {
             guard spent > 0 || count > 0 else { continue }
             let share = grandTotal > 0 ? NSDecimalNumber(decimal: spent / grandTotal).doubleValue : 0
             let typeLabel = typeDisplayName(card.accountType)
-            let sub = card.last4.map { !$0.isEmpty ? "\(typeLabel) · ••\($0)" : typeLabel } ?? typeLabel
             rows.append(CardSpendRow(
                 id: card.id,
                 name: card.displayName,
-                subtitle: sub,
+                subtitle: typeLabel,
                 symbolName: symbolName(for: card.accountType),
                 spent: spent,
                 purchaseCount: count,
@@ -253,7 +252,7 @@ enum CardAccountDetector {
             rows.append(CardSpendRow(
                 id: nil,
                 name: "Unassigned",
-                subtitle: "Cash or no card detected",
+                subtitle: "No info detected",
                 symbolName: "questionmark.circle",
                 spent: unassignedTotal,
                 purchaseCount: unassignedCount,

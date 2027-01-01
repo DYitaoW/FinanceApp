@@ -16,7 +16,7 @@ nonisolated struct GetSpendingSummaryTool: Tool {
 
     @Generable
     struct Arguments {
-        @Guide(description: "Period: today, this_week, this_month, last_month, this_year, or YYYY-MM.")
+        @Guide(description: "Period: today, this_week, this_month, last_month, this_year, a month name (e.g. november), or YYYY-MM.")
         let period: String?
 
         @Guide(description: "Optional category name like Dining, Groceries, Coffee & Drinks.")
@@ -95,7 +95,7 @@ nonisolated struct ComparePeriodsTool: Tool {
 
     @Generable
     struct Arguments {
-        @Guide(description: "Current period: this_month, last_month, this_week, this_year, or YYYY-MM.")
+        @Guide(description: "Current period: this_month, last_month, this_week, this_year, a month name (e.g. november), or YYYY-MM.")
         let currentPeriod: String?
 
         @Guide(description: "Previous period to compare against (default last_month).")

@@ -3,18 +3,19 @@ import SwiftData
 import SwiftUI
 
 /// Subpage opened when tapping the compact Spending by category donut on Insights.
-/// Shares the persisted `InsightsTimeframePicker` (`Weekly · Monthly · Quarterly · Yearly`)
-/// and shows the full-width expanded donut chart with the Category Breakdown guide underneath.
+/// Enters immediately with a moving skeleton shimmer and computes category slices asynchronously
+/// scoped to the active period (no blocking `@Query` during navigation push).
 struct CategorySpendDetailView: View {
+    @Environment(\.modelContext) private var modelContext
     @AppStorage(AppPreferences.defaultCurrencyKey) private var homeCurrency: String = Locale.current.currency?.identifier ?? "USD"
     @AppStorage(AppPreferences.insightsTimeframeKey) private var timeframeRaw: String = InsightsCalculations.Timeframe.monthly.rawValue
 
-    @Query(sort: \Transaction.occurredAt, order: .reverse)
-    private var allTransactions: [Transaction]
-
-    @Query private var budgetRules: [BudgetRule]
-
     @State private var periodOffset: Int
+    @State private var isLoading: Bool = true
+    @State private var loadedTransactions: [Transaction] = []
+    @State private var slices: [InsightsCalculations.CategorySlice] = []
+    @State private var overallBudget: Decimal = .zero
+    @State private var totalSpent: Decimal = .zero
 
     init(initialPeriodOffset: Int = 0) {
         _periodOffset = State(initialValue: min(0, initialPeriodOffset))
@@ -28,40 +29,8 @@ struct CategorySpendDetailView: View {
         InsightsCalculations.period(for: timeframe, offset: periodOffset)
     }
 
-    private var monthlyBudget: Decimal {
-        budgetRules.first(where: \.isOverallCap)?.monthlyLimit ?? .zero
-    }
-
-    private var overallBudget: Decimal {
-        InsightsCalculations.periodBudget(monthlyBudget: monthlyBudget, timeframe: timeframe)
-    }
-
-    private var slices: [InsightsCalculations.CategorySlice] {
-        let base = InsightsCalculations.categorySlices(
-            transactions: allTransactions,
-            rules: budgetRules,
-            period: activePeriod,
-            homeCurrency: homeCurrency
-        )
-        guard timeframe != .monthly else { return base }
-        return base.map { slice in
-            let scaledLimit = InsightsCalculations.periodBudget(monthlyBudget: slice.budgetLimit, timeframe: timeframe)
-            return InsightsCalculations.CategorySlice(
-                id: slice.id,
-                categoryID: slice.categoryID,
-                name: slice.name,
-                symbolName: slice.symbolName,
-                spent: slice.spent,
-                budgetLimit: scaledLimit,
-                share: slice.share,
-                budgetFraction: BudgetCalculations.rawFraction(slice.spent, of: scaledLimit),
-                colorIndex: slice.colorIndex
-            )
-        }
-    }
-
-    private var totalSpent: Decimal {
-        slices.reduce(Decimal.zero) { $0 + $1.spent }
+    private var loadKey: String {
+        "\(timeframeRaw)|\(periodOffset)|\(homeCurrency)"
     }
 
     var body: some View {
@@ -80,18 +49,25 @@ struct CategorySpendDetailView: View {
 
                 InsightsTimeframePicker(selectionRaw: $timeframeRaw)
 
-                CategoryPieChartCard(
-                    slices: slices,
-                    totalSpent: totalSpent,
-                    overallBudget: overallBudget,
-                    homeCurrency: homeCurrency,
-                    style: .expanded,
-                    transactions: allTransactions,
-                    period: activePeriod
-                )
+                if isLoading {
+                    SkeletonCard(chartHeight: 220, rows: 4)
+                        .transition(.opacity)
+                } else {
+                    CategoryPieChartCard(
+                        slices: slices,
+                        totalSpent: totalSpent,
+                        overallBudget: overallBudget,
+                        homeCurrency: homeCurrency,
+                        style: .expanded,
+                        transactions: loadedTransactions,
+                        period: activePeriod
+                    )
+                    .transition(.opacity)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AppMetrics.screenMargin)
+            .animation(.easeOut(duration: 0.2), value: isLoading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppColor.canvas)
@@ -100,6 +76,58 @@ struct CategorySpendDetailView: View {
         .onChange(of: timeframeRaw) { _, _ in
             periodOffset = 0
         }
+        .task(id: loadKey) {
+            await loadData()
+        }
+    }
+
+    private func loadData() async {
+        isLoading = true
+        try? await Task.sleep(for: .milliseconds(35))
+        guard !Task.isCancelled else { return }
+
+        let tf = timeframe
+        let period = activePeriod
+        let start = period.start
+        let end = period.end
+        let currency = homeCurrency
+
+        let txDesc = FetchDescriptor<Transaction>(
+            predicate: #Predicate { $0.occurredAt >= start && $0.occurredAt < end },
+            sortBy: [SortDescriptor(\.occurredAt, order: .reverse)]
+        )
+        let scoped = (try? modelContext.fetch(txDesc)) ?? []
+        let rules = (try? modelContext.fetch(FetchDescriptor<BudgetRule>())) ?? []
+        guard !Task.isCancelled else { return }
+
+        let monthlyBudget = rules.first(where: \.isOverallCap)?.monthlyLimit ?? .zero
+        let resolvedBudget = InsightsCalculations.periodBudget(monthlyBudget: monthlyBudget, timeframe: tf)
+        let base = InsightsCalculations.categorySlices(
+            transactions: scoped,
+            rules: rules,
+            period: period,
+            homeCurrency: currency
+        )
+        let resolvedSlices: [InsightsCalculations.CategorySlice] = tf == .monthly ? base : base.map { slice in
+            let scaledLimit = InsightsCalculations.periodBudget(monthlyBudget: slice.budgetLimit, timeframe: tf)
+            return InsightsCalculations.CategorySlice(
+                id: slice.id,
+                categoryID: slice.categoryID,
+                name: slice.name,
+                symbolName: slice.symbolName,
+                spent: slice.spent,
+                budgetLimit: scaledLimit,
+                share: slice.share,
+                budgetFraction: BudgetCalculations.rawFraction(slice.spent, of: scaledLimit),
+                colorIndex: slice.colorIndex
+            )
+        }
+
+        loadedTransactions = scoped
+        slices = resolvedSlices
+        overallBudget = resolvedBudget
+        totalSpent = resolvedSlices.reduce(Decimal.zero) { $0 + $1.spent }
+        isLoading = false
     }
 }
 

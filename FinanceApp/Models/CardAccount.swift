@@ -50,10 +50,19 @@ final class CardAccount {
         trimmedGroupName?.lowercased()
     }
 
-    var shortLabel: String {
-        if let last4, !last4.isEmpty {
-            return "••\(last4)"
+    /// Display label for transaction rows, review cards, and spending summaries:
+    /// prefers the user's card group name, otherwise `displayName` with any raw
+    /// `••XXXX` / `**XXXX` last-4 digits stripped.
+    var shortLabel: String? {
+        if let group = trimmedGroupName {
+            return group
         }
-        return displayName
+        let stripped = displayName
+            .replacingOccurrences(of: #"\s*(?:••|\*{2,4})\s*\d{4}\b"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if stripped.isEmpty || stripped.lowercased() == "card" {
+            return nil
+        }
+        return stripped
     }
 }

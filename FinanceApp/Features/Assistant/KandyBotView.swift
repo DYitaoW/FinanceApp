@@ -2,10 +2,8 @@ import Lottie
 import SwiftUI
 
 /// Kandy, the chat assistant. Displays any of 9 animated Lottie expressions (matching light/dark).
-///
-///     KandyBotView(mood: isWaiting ? .thinking : .idle)          // 36 pt chat avatar
-///     KandyBotView(mood: .happy, size: 160, showsDisc: false)    // large, no circle
-///     KandyBotView(mood: .quip) { mood = .idle }                 // plays once, then returns to idle
+/// Caches parsed `LottieAnimation` objects in memory so mood transitions never block the main thread
+/// or stall keyboard presentation.
 struct KandyBotView: View {
     enum Mood: String, CaseIterable {
         case idle, listening, thinking, talking, quip, happy, confused, concerned, sleepy
@@ -24,6 +22,19 @@ struct KandyBotView: View {
             case .sleepy: return 60
             }
         }
+    }
+
+    @MainActor
+    private static var animationCache: [String: LottieAnimation] = [:]
+
+    @MainActor
+    private static func cachedAnimation(named name: String) -> LottieAnimation? {
+        if let hit = animationCache[name] {
+            return hit
+        }
+        guard let loaded = LottieAnimation.named(name) else { return nil }
+        animationCache[name] = loaded
+        return loaded
     }
 
     private let mood: Mood
@@ -55,21 +66,21 @@ struct KandyBotView: View {
         ZStack {
             if showsDisc { Circle().fill(sageTint) }
 
-            LottieView(animation: .named(fileName))
-                .playbackMode(
-                    reduceMotion
-                        ? .paused(at: .frame(mood.poseFrame))
-                        : .playing(.fromProgress(0, toProgress: 1, loopMode: mood.loops ? .loop : .playOnce))
-                )
-                .animationDidFinish { completed in
-                    if completed && !mood.loops && !reduceMotion { onFinish() }
-                }
-                .resizable()
-                .id(fileName)
-                .transition(.opacity)
+            if let anim = Self.cachedAnimation(named: fileName) {
+                LottieView(animation: anim)
+                    .playbackMode(
+                        reduceMotion
+                            ? .paused(at: .frame(mood.poseFrame))
+                            : .playing(.fromProgress(0, toProgress: 1, loopMode: mood.loops ? .loop : .playOnce))
+                    )
+                    .animationDidFinish { completed in
+                        if completed && !mood.loops && !reduceMotion { onFinish() }
+                    }
+                    .resizable()
+                    .id(fileName)
+            }
         }
         .frame(width: size, height: size)
-        .animation(.easeInOut(duration: 0.15), value: mood)
         .task(id: mood) {
             // With Reduce Motion on, hold the still pose briefly before finishing.
             guard reduceMotion, !mood.loops else { return }
